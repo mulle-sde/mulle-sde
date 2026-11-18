@@ -1,0 +1,289 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+#
+# This test checks how `mulle-sde run` turns the --mulleui-* options into
+# UIPureWindow* environment variables for the executable it runs. It does not
+# need a project, a craft or a real executable for that: `sde::run::main` is
+# sourced directly and handed a tiny mock as the executable, which just prints
+# the environment it was called with. A fake `mudo` applies the environment
+# (mulle-sde passes it as "-E -f '<K=V> <K=V> ...' cmd"), so nothing leaves this
+# process tree and no mulle-env / mulle-sde project is required.
+#
+
+TEST_DIR="`dirname "$0"`"
+PROJECT_DIR="$( cd "${TEST_DIR}/../.." ; pwd -P)"
+
+
+expect_line()
+{
+   local pattern="$1"
+   local text="$2"
+
+   if ! printf "%s\n" "${text}" | grep -q -- "${pattern}"
+   then
+      fail "Expected pattern \"${pattern}\" not found in output:
+${text}"
+   fi
+}
+
+
+expect_line_count()
+{
+   local pattern="$1"
+   local expected="$2"
+   local text="$3"
+   local actual
+
+   actual="`printf "%s\n" "${text}" | grep -c -- "${pattern}"`"
+   if [ "${actual}" -ne "${expected}" ]
+   then
+      fail "Expected ${expected} lines matching \"${pattern}\", found ${actual} in output:
+${text}"
+   fi
+}
+
+
+#
+# run_sde_run <mulle-sde-flag>... <mulleui-arg>... <exe> [args...]
+#
+# Runs `sde::run::main` in a subshell with the extra arguments, capturing all
+# output (stdout+stderr) so the caller can grep it. The fake `mudo` (see
+# setup_mock) turns the environment string mulle-sde hands it into real
+# environment variables before exec'ing the mock executable.
+#
+run_sde_run()
+{
+   (
+      PATH="${MOCK_BIN}:${PATH}"
+      export PATH
+
+      MULLE_SDE_LIBEXEC_DIR="${PROJECT_DIR}/src"
+      export MULLE_SDE_LIBEXEC_DIR
+
+      # shellcheck disable=SC2317
+      include()
+      {
+         . "${PROJECT_DIR}/src/mulle-sde-${1#sde::}.sh"
+      }
+
+      include "sde::product"
+      . "${PROJECT_DIR}/src/mulle-sde-run.sh"
+
+      sde::run::main --no-craft "$@" 2>&1
+   )
+}
+
+
+setup_mock()
+{
+   local directory="$1"
+
+   MOCK_BIN="${directory}/bin"
+   mkdir_if_missing "${MOCK_BIN}" || exit 1
+
+   #
+   # fake mudo: mulle-sde calls it as
+   #   mudo -E -f '<K=V> <K=V> ...' [debugger] [emulator] <exe> [args...]
+   # Everything up to and including the environment string is turned into real
+   # environment variables, then the executable is exec'd. mulle-sde never uses
+   # a debugger or emulator here, so the executable is simply the next word.
+   #
+   cat > "${MOCK_BIN}/mudo" <<'MOCK'
+#! /bin/sh
+[ "$1" = "-e" -o "$1" = "-E" ] && shift
+if [ "$1" = "-f" ]
+then
+   shift
+   environment="$1"
+   shift
+else
+   environment=''
+fi
+# remaining words: [debugger] [emulator] executable args...
+# mulle-sde adds no debugger/emulator in this test, so take the first word
+exec env -i ${environment} "$@"
+MOCK
+   exekutor chmod +x "${MOCK_BIN}/mudo" || exit 1
+
+   #
+   # the executable mulle-sde will run: prints the UIPureWindow* environment
+   # exactly as the previous versions' "mulleui-probe" did
+   #
+   MOCK_ENV="${directory}/mulleui-probe"
+   cat > "${MOCK_ENV}" <<'MOCK'
+#! /bin/sh
+printf 'FRAMES=[%s] TRACE=[%s] DUMP=[%s] FF=[%s] EXIT=[%s]\n' \
+   "${UIPureWindowMaxRenderedFrames}" \
+   "${UIPureWindowStartTraceAtFrame}" \
+   "${UIPureWindowDumpFrameAtFrame}" \
+   "${UIPureWindowFastForwardFrames}" \
+   "${UIPureWindowExitAfterDump}"
+MOCK
+   exekutor chmod +x "${MOCK_ENV}" || exit 1
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local output
+   local sleeper
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   setup_mock "${directory}"
+
+   #
+   # numeric frames and trace
+   #
+   output="`run_sde_run --mulleui-frames 5 --mulleui-trace 7 "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[5\] TRACE=\[7\]' "${output}"
+
+   #
+   # trace off
+   #
+   output="`run_sde_run --mulleui-frames 5 --mulleui-trace-off "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[5\] TRACE=\[off\]' "${output}"
+
+   output="`run_sde_run --mulleui-trace-off "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[\] TRACE=\[off\]' "${output}"
+
+   #
+   # sparse dump list, forward between entries, no implicit exit
+   #
+   output="`run_sde_run --mulleui-dump-frames 20,40,60 --mulleui-trace-off --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line_count 'FRAMES=' 3 "${output}"
+   expect_line 'FRAMES=\[1\] TRACE=\[off\] DUMP=\[1\] FF=\[19\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[1\] TRACE=\[off\] DUMP=\[1\] FF=\[39\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[\] TRACE=\[off\] DUMP=\[1\] FF=\[59\] EXIT=\[\]' "${output}"
+
+   #
+   # --no-forward: no forwarding, dump the whole list in one frame
+   #
+   output="`run_sde_run --mulleui-dump-frames 20,40,60 --no-forward --mulleui-trace-off "${MOCK_ENV}"`"
+   expect_line_count 'FRAMES=' 1 "${output}"
+   expect_line 'FRAMES=\[60\] TRACE=\[off\] DUMP=\[20,40,60\] FF=\[0\] EXIT=\[YES\]' "${output}"
+
+   #
+   # frame bound together with a dump list
+   #
+   output="`run_sde_run --mulleui-frames 130 --mulleui-dump-frames 20,60 --mulleui-trace-off "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[130\] TRACE=\[off\] DUMP=\[1,41\] FF=\[19\] EXIT=\[YES\]' "${output}"
+
+   #
+   # mixed ranges and single entries
+   #
+   output="`run_sde_run --mulleui-dump-frames 20..40,100,160 --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line_count 'FRAMES=' 3 "${output}"
+   expect_line 'FRAMES=\[21\] TRACE=\[\] DUMP=\[1-21\] FF=\[19\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[1\] TRACE=\[\] DUMP=\[1\] FF=\[99\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[1\] FF=\[159\] EXIT=\[\]' "${output}"
+
+   #
+   # explicit fast-forward together with a dump list
+   #
+   output="`run_sde_run --mulleui-fast-forward 10 --mulleui-dump-frames 20,40 --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line_count 'FRAMES=' 2 "${output}"
+   expect_line 'FRAMES=\[1\] TRACE=\[\] DUMP=\[1\] FF=\[19\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[1\] FF=\[39\] EXIT=\[\]' "${output}"
+
+   #
+   # singular dump frame, with and without explicit exit
+   #
+   output="`run_sde_run --mulleui-dump-frame 20 --mulleui-exit-after-dump "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[20\] FF=\[\] EXIT=\[YES\]' "${output}"
+
+   output="`run_sde_run --mulleui-dump-frame 20 "${MOCK_ENV}"`"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[20\] FF=\[\] EXIT=\[YES\]' "${output}"
+
+   #
+   # agent (vibecoding) dump defaults
+   #
+   output="`MULLE_VIBECODING=YES run_sde_run --mulleui-dump-frame 20 "${MOCK_ENV}"`"
+   expect_line 'DUMP=\[20\] FF=\[\] EXIT=\[YES\]' "${output}"
+
+   output="`MULLE_VIBECODING=YES run_sde_run --mulleui-dump-frame 20 --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line 'DUMP=\[20\] FF=\[\] EXIT=\[\]' "${output}"
+
+   #
+   # invalid list token is ignored (and reported)
+   #
+   output="`run_sde_run --mulleui-dump-frames 20,foo,40 --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line 'ignored 1 invalid token' "${output}"
+   expect_line_count 'FRAMES=' 2 "${output}"
+   expect_line 'FRAMES=\[1\] TRACE=\[\] DUMP=\[1\] FF=\[19\] EXIT=\[YES\]' "${output}"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[1\] FF=\[39\] EXIT=\[\]' "${output}"
+
+   #
+   # a dump list that lies before the fast-forward dumps nothing
+   #
+   output="`run_sde_run --mulleui-fast-forward 100 --mulleui-dump-frames 20..40 --no-exit-after-dump "${MOCK_ENV}"`"
+   expect_line 'lies before the fast-forward' "${output}"
+   expect_line 'FRAMES=\[\] TRACE=\[\] DUMP=\[\] FF=\[100\]' "${output}"
+
+   #
+   # timeouts: a frame-bounded run is not cut off by the default timeout, an
+   # explicit --timeout below the tester's sleep is
+   #
+   sleeper="${directory}/mulleui-sleeper"
+   cat <<'MOCK' > "${sleeper}"
+#! /bin/sh
+sleep 2
+MOCK
+   exekutor chmod +x "${sleeper}" || exit 1
+
+   output="`run_sde_run --mulleui-frames 1 "${sleeper}"`" \
+   || fail "frame-bounded run was cut off by the default timeout:
+${output}"
+
+   if output="`run_sde_run --mulleui-frames 1 --timeout 1 "${sleeper}"`"
+   then
+      fail "explicit timeout did not cut off the run"
+   fi
+   expect_line "has reached the 1 second timeout" "${output}"
+   expect_line "Increase the timeout" "${output}"
+
+   if output="`MULLE_VIBECODING=YES run_sde_run --mulleui-dump-frame 20 --timeout 1 "${sleeper}"`"
+   then
+      fail "explicit timeout did not cut off the agent dump run"
+   fi
+   expect_line "has reached the 1 second timeout" "${output}"
+
+   #
+   # the executable's exit status is propagated
+   #
+   if output="`run_sde_run /bin/sh -c 'exit 7'`"
+   then
+      fail "run did not propagate the executable exit status"
+   fi
+
+   #
+   # --help documents the important switches
+   #
+   output="`run_sde_run --help`"
+   expect_line "--timeout 90 -- --replay" "${output}"
+   expect_line "--mulleui-exit-after-dump" "${output}"
+   expect_line "--no-forward" "${output}"
+   expect_line "10,20 fast-forwards to 10" "${output}"
+   expect_line "20,40,60,160" "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+main "$@"
