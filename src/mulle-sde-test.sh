@@ -55,6 +55,7 @@ Usage:
    ${MULLE_USAGE_NAME} test coverage --mulle cov.html
 
 Options:
+   -DKEY=VALUE       : define one-time environment variable (e.g. -DUIDebuggingFlags=0x3)
    --platform <name> : run tests for this platform only (use 'all' to reset)
    --sdk <name>      : use this SDK
    --cc <name>       : use <name> as C compiler for \`craft\` (after the command)
@@ -70,12 +71,6 @@ Options:
    Note: --platform, --sdk, --configuration must be placed BEFORE the command.
    e.g.: ${MULLE_USAGE_NAME} test --platform windows craft
    e.g.: ${MULLE_USAGE_NAME} test --valgrind run
-
-   Note: \`CC=tcc ${MULLE_USAGE_NAME} test\` does NOT change the compiler, because
-   mulle-sde rebuilds its environment and drops inherited variables. Use a
-   definition instead:
-      ${MULLE_USAGE_NAME} -DCC=tcc test craft
-      ${MULLE_USAGE_NAME} test craft --cc tcc
 
 Command:
    clean      : clean tests and or dependencies
@@ -852,6 +847,43 @@ sde::test::r_test_directories()
    local dir
    local result=""
 
+   #
+   # In vibecoding mode a project without a test directory is not test-driven.
+   # Point the user at craft/run instead of a bare "missing" error.
+   #
+   if [ "${missing}" = 'fail' ]
+   then
+      local has_test_directory
+      local vibecoding
+
+      vibecoding="${MULLE_VIBECODING:-}"
+      if [ -z "${vibecoding}" ]
+      then
+         vibecoding="$(mulle-env -d "${directory}" get --output-eval MULLE_VIBECODING 2>/dev/null)"
+      fi
+
+      if [ "${vibecoding}" = 'YES' ]
+      then
+         has_test_directory='NO'
+
+         .foreachpath dir in ${directories}
+         .do
+            if [ -d "${dir}" ]
+            then
+               has_test_directory='YES'
+               .break
+            fi
+         .done
+
+         if [ "${has_test_directory}" = 'NO' ]
+         then
+            fail "No test directory found. This project is not test-driven, so use:
+   ${C_RESET_BOLD}mulle-sde craft
+   ${C_RESET_BOLD}mulle-sde run"
+         fi
+      fi
+   fi
+
    .foreachpath dir in ${directories}
    .do
       if [ ! -d "${dir}" ]
@@ -1189,8 +1221,7 @@ sde::test::craft()
 
       include "test::options"
 
-      test::options::r_parse "mulle-test craft --help" "$@"
-      # rest of the optios will be ignored anyway
+      test::options::r_parse "$@"
 
       # Check if cross-compiling without proper toolchain support
       if [ ! -z "${OPTION_PLATFORM}" -a "${OPTION_PLATFORM}" != "${MULLE_UNAME}" ]
@@ -2767,7 +2798,10 @@ sde::test::main()
                               target="$(mulle-env -d "${test_dir_for_platform}" -s get --output-eval 'TEST_PROJECT_NAME')"
                               if [ -z "${target}" ]
                               then
-                                 target="$(mulle-env -d "${test_dir_for_platform}" -s get --output-eval 'PROJECT_NAME')"
+                                 # no test project: clean our project domain,
+                                 # not the project name (which is not a
+                                 # clean target)
+                                 target="project"
                               fi
                            fi
                         else

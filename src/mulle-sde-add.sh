@@ -439,7 +439,18 @@ sde::add::in_project()
          rc=$?
          case $rc in
             4)
-               fail "No matching template \"${type:-${type_defaults}}\" found to create file \"${filename}\" with extension \"${ext}\""
+               if [ -z "${ext}" ]
+               then
+                  r_path_extension "${filename}"
+                  ext="${RVAL}"
+               fi
+
+               if [ -z "${ext}" ]
+               then
+                  fail "No matching template \"${type:-${type_defaults}}\" found to create file \"${filename}\" (no extension)"
+               else
+                  fail "No matching template \"${type:-${type_defaults}}\" found to create file \"${filename}\" with extension \"${ext}\""
+               fi
             ;;
 
             0)
@@ -543,6 +554,12 @@ sde::add::not_in_project()
       rc=$?
       case $rc in
          4)
+            if [ -z "${ext}" ]
+            then
+               r_path_extension "${filepath}"
+               ext="${RVAL}"
+            fi
+
             if [ -z "${ext}" ]
             then
                fail "No matching template found to create file \"${filepath#"${MULLE_USER_PWD}/"}\" (no extension)"

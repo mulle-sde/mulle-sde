@@ -586,7 +586,7 @@ sde::vibecoding::ensure_dependencies_crafted()
    _lockdir="${MULLE_VIRTUAL_ROOT}/.mulle/var/craft.lock"
    if [ -d "${_lockdir}" ]
    then
-      log_verbose "Another craft is running, waiting for ${purpose}..."
+      log_info "Another craft is running, waiting for ${purpose}..."
       include "lock"
       lock::acquire "${_lockdir}" 300
       lock::release "${_lockdir}"
@@ -595,7 +595,7 @@ sde::vibecoding::ensure_dependencies_crafted()
       [ "${state}" = "complete" ] && return 0
    fi
 
-   log_verbose "Crafting dependencies to get ${purpose}..."
+   log_info "Crafting dependencies to get ${purpose}..."
    rexekutor mulle-sde ${MULLE_TECHNICAL_FLAGS:--s} -DMULLE_VIBECODING=NO craft --no-clean craftorder
    return 0
 }

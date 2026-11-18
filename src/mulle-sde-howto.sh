@@ -38,43 +38,31 @@ sde::howto::usage()
 {
    [ "$#" -ne 0 ] && log_error "$1"
 
-    cat <<EOF >&2
+   local executable
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} howto"
+
+   if sde::howto::r_mulle_howto
+   then
+      executable="${RVAL}"
+      MULLE_USAGE_NAME="mulle-howto" "${executable}" help || :
+   else
+      cat <<EOF >&2
 Usage:
-   ${MULLE_USAGE_NAME} howto [cmd]
+   ${usage_name} [cmd]
 
-   Show HOWTOs for developent topics. AI friendly! HOWTOs for dependencies
-   appear only after a successful \`mulle-sde craft\`.
+   mulle-howto is not installed or not in PATH.
+EOF
+   fi
 
-   See also: mulle-sde api for API docs
+   cat <<EOF >&2
 
-Examples:
-      mulle-sde howto list              # List howtos in current directory
-      cd test && mulle-sde howto list   # List test-specific howtos
-      mulle-sde howto testing           # Load the full testing guidance bundle
-      mulle-sde howto show leaks
-      mulle-sde howto show --keyword leak --keyword sanitizer
-      mulle-sde howto roles
-      mulle-sde howto topics --role coder
-      mulle-sde howto files --role coder --topic mulle-event
-      mulle-sde howto show --role coder --topic mulle-event
-      mulle-sde howto load --role coder --topic mulle-event
-      mulle-sde howto keywords
-      mulle-sde howto grep sanitizer
-      mulle-sde howto apropos "how do I debug memory leaks?"
+   Additional mulle-sde commands: apropos, ask, brain/manifest, export,
+   files, grep, keywords, load, roles, toc, topics
 
-Commands:
-      apropos    : fuzzy topic search through howto content
-      files      : list files in a role/topic bundle
-      grep       : search for pattern in howto files with local context
-      keywords   : list all keywords from all howto files
-      list       : list available howto topics (default)
-      load       : load a role/topic bundle in stable order
-      roles      : list discovered role buckets
-      show       : show howto file by number, name, or explicit role/topic selection
-      topics     : list discovered topics for a role
-
-   Use 'mulle-sde howto <cmd> --help' for command-specific help.
-
+   In mulle-sde, list/show/cat/search resolve topics and notes in the store.
+   Use '${usage_name} <command> -h' for those variants.
 EOF
    exit 1
 }
@@ -92,15 +80,18 @@ Usage:
    By default, shows keywords for each topic.
 
 Options:
-      --all          : show all dependencies (default in vibecoding mode)
-      --flat         : show only top-level dependencies (default otherwise)
+      --all          : show every brain and topic (default in vibecoding mode)
+      --flat         : show only top-level topics (default otherwise)
       --no-keywords  : hide keywords column
+      --no-summary   : hide summary column
+      --json         : emit JSON instead of a numbered list
 
 Examples:
       mulle-sde howto list
       mulle-sde howto list --all
       mulle-sde howto list --flat
       mulle-sde howto list --no-keywords
+      mulle-sde howto list --json
       mulle-sde howto list leak
 
 EOF
@@ -114,7 +105,7 @@ sde::howto::show_usage()
 
     cat <<EOF >&2
 Usage:
-   ${MULLE_USAGE_NAME} howto show [options] <number|name>
+   ${MULLE_USAGE_NAME} howto show [options] <number|[brain/]role/topic[/member]>
    ${MULLE_USAGE_NAME} howto show --role <role> [--topic <topic>] [--file <member>]
 
    Show howto content by number, exact name, fuzzy name, explicit role/topic selector,
@@ -122,13 +113,22 @@ Usage:
    all topics for that role are shown. Unqualified bundle lookups prefer
    the \`coder\` role when available.
 
+   IDs are role/topic[/member]. Store IDs are qualified as brain/id. If an
+   unqualified ID is provided by more than one brain, the candidates are
+   listed and nothing is shown.
+
 Options:
+      --brain <brain>   : restrict resolution to one brain
       --keyword <word>  : treat as keyword search, show all matching howtos
                           (can be specified multiple times, all must match)
      --role <role>     : explicit role selector for bundle topics
      --topic <topic>   : explicit topic selector
      --file <member>   : explicit bundle member selector (default: index)
      --member <member> : alias for --file
+     --summary         : print only the summary, not the body
+     --meta            : print only the frontmatter block
+     --raw             : print the file untouched, frontmatter and comments
+                         included
 
 Examples:
       mulle-sde howto show testing              # Load the full testing bundle
@@ -141,6 +141,8 @@ Examples:
       mulle-sde howto show --role verifier        # Show all topics for a role
       mulle-sde howto show --role coder --topic mulle-event
       mulle-sde howto show --role coder --topic mulle-event --file quirks
+      mulle-sde howto show objc/coder/file-organization
+      mulle-sde howto show coder/file-organization --brain objc
 
    Legacy positional forms remain accepted for compatibility:
       mulle-sde howto show coder mulle-event
@@ -186,6 +188,40 @@ EOF
 }
 
 
+sde::howto::ask_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto ask [options] <question>
+
+   Ask \`mulle-ai\` one question about the subscribed howtos and print the
+   answer. This is a plain dialog request: no agent, no tool use and no
+   command execution. Relevant howto files are attached as context.
+
+Options:
+   -p|--provider <name> : mulle-ai provider, openrouter or local (default: openrouter)
+       --local          : shortcut for --provider local
+   -m|--model <name>    : model name (default: openrouter/auto for openrouter)
+   -u|--url <url>       : Ollama API base URL for the local provider
+   -h|--help            : show this help
+
+Examples:
+      mulle-sde howto ask "How do I add a dependency?"
+      mulle-sde howto ask --local --model gemma3:4b "How do I debug a hang?"
+      printf '%s\\n' "How do I debug a hang?" | mulle-sde howto ask
+
+Environment:
+   MULLE_SDE_HOWTO_AI          : mulle-ai executable (default: mulle-ai)
+   MULLE_SDE_HOWTO_AI_PROVIDER : default provider (openrouter or local)
+   MULLE_AI_MODEL              : model override for mulle-ai
+
+EOF
+   exit 1
+}
+
+
 sde::howto::apropos_usage()
 {
    [ "$#" -ne 0 ] && log_error "$1"
@@ -206,7 +242,28 @@ Usage:
 Examples:
    mulle-sde howto apropos "how do I debug memory leaks?"
    mulle-sde howto apropos "tracking"
-   mulle-sde howto search "render queue"
+
+EOF
+   exit 1
+}
+
+
+sde::howto::search_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto search <query>
+
+   List howtos matching every query token. Tokens are split on whitespace
+   and commas, canonicalized, and matched exactly against keywords and at
+   word boundaries against the qualified ID, summary, and title.
+
+Examples:
+   mulle-sde howto search "styleguide"
+   mulle-sde howto search "c styleguide"
+   mulle-sde howto search "objc styleguide"
 
 EOF
    exit 1
@@ -287,12 +344,168 @@ Usage:
    Emit a role/topic howto bundle in stable order:
    index, quirks, patterns, then remaining files lexically.
 
+   Members with \`status: deprecated\` are skipped by default.
+
+Options:
+   --include-deprecated : also emit deprecated members
+
 Examples:
    mulle-sde howto load --role coder --topic mulle-event
    mulle-sde howto load --role debugger --topic gdb-stacktrace
 
    Legacy positional form remains accepted:
    mulle-sde howto load coder mulle-event
+
+EOF
+   exit 1
+}
+
+
+sde::howto::export_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto export --format obsidian --to <dir> [options]
+
+   Export howtos as portable, AI-first Markdown notes for an Obsidian vault.
+   The export is a snapshot, the howto files are never modified: frontmatter
+   is normalized, keywords become tags, related IDs become wikilinks and the
+   summary becomes a \`## For future agent\` preamble.
+
+Options:
+      --format <name>      : export format, currently only obsidian
+      --to <dir>           : output directory (required)
+      --include-deprecated : also export howtos with status: deprecated
+      --role <role>        : only export this role
+      --topic <topic>      : only export this topic (requires --role)
+
+   One note is written per member, to <dir>/<role>/<topic>/<member>.md.
+
+Examples:
+      mulle-sde howto export --format obsidian --to ~/vault/wiki/howto
+      mulle-sde howto export --format obsidian --to /tmp/export
+      mulle-sde howto export --format obsidian --to /tmp/export --role debugger --topic testing
+
+EOF
+   exit 1
+}
+
+
+sde::howto::subscribe_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto subscribe [options] <manifest-url|path>
+
+   Subscribe to a remote howto source. The manifest must be a Markdown file
+   with \`x-brain-manifest: 1\` frontmatter, a \`summary\`, and a \`toc\` pointer.
+   \`base_url\` is optional and defaults to the manifest URL directory. The TOC
+   must contain a Markdown table with an \`ID\` column and an optional \`Members\`
+   column. A bundle ID \`role/topic\` maps to \`role/topic/index.md\`; a member ID
+   \`role/topic/member\` maps to \`role/topic/member.md\`. The TOC table entries
+   are cached locally, so they appear in \`howto list\`, \`howto roles\` and
+   \`howto topics\`. Notes are fetched on demand by \`howto show\` and
+   \`howto load\`. Subscriptions are recorded globally in SUBSCRIPTIONS.tsv.
+
+   HTTPS is used by default. Plain HTTP and local paths are only accepted
+   with an explicit flag.
+
+Options:
+      --name <name>    : override the source name from the manifest
+      --defer          : record the URL, resolve on the next sync
+      --allow-http     : allow plain http:// URLs
+      --allow-local    : allow file:// URLs and local paths
+      --force          : replace an existing subscription
+
+Examples:
+      mulle-sde howto subscribe https://example.org/mulle-sde/howto/BRAIN.md
+      mulle-sde howto subscribe --defer https://example.org/mulle-sde/howto/BRAIN.md
+      mulle-sde howto subscribe --allow-local file:///tmp/howto-source/BRAIN.md
+      mulle-sde howto subscribe --allow-local /tmp/howto-source/BRAIN.md --name demo
+
+EOF
+   exit 1
+}
+
+
+sde::howto::unsubscribe_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto unsubscribe <name>
+
+   Remove a subscribed howto source and its cached manifests and notes.
+
+EOF
+   exit 1
+}
+
+
+sde::howto::subscriptions_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto subscriptions
+
+   List subscribed howto sources with their source, status, update date and
+   manifest URL.
+
+EOF
+   exit 1
+}
+
+
+sde::howto::refresh_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto refresh [name]
+
+   Re-fetch one or all subscribed howto sources from their manifest URLs.
+
+EOF
+   exit 1
+}
+
+
+sde::howto::brain_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} howto manifest [options]
+
+   Emit a source manifest (BRAIN.md) and TOC.md for the local howto corpus
+   in one scan.
+
+   BRAIN.md is the discovery manifest. TOC.md is a Markdown table with
+   ID, Title, What it covers, Members, Updated and Tags. IDs are
+   \`role/topic\` for a bundle; members are reachable as \`role/topic/member\`.
+
+Options:
+      --source <dir>       : howto source tree (default asset/howto if present)
+      --output <dir>       : output directory (default .mulle/var/howto)
+      --name <name>        : manifest name (default PROJECT_NAME or directory)
+      --summary <text>     : manifest summary (default from index.md)
+      --out-of-scope <text> : append an out-of-scope boundary to the summary
+      --base-url <url>     : base URL for notes (default local file URL)
+      --include-deprecated : include deprecated bundles and members
+
+Examples:
+      mulle-sde howto manifest
+      mulle-sde howto manifest --output asset/howto --base-url https://example.org/howto/
+      mulle-sde howto manifest --name mulle-sde-howto
 
 EOF
    exit 1
@@ -320,7 +533,7 @@ sde::howto::ensure_dependencies_crafted()
       state="$(rexekutor mulle-craft ${MULLE_TECHNICAL_FLAGS:--s} quickstatus -p 2>/dev/null)" || state=""
       [ "${state}" = "complete" ] && return 0
 
-      log_verbose "Crafting test dependencies to get ${purpose}..."
+      log_info "Crafting test dependencies to get ${purpose}..."
       rexekutor mulle-sde ${MULLE_TECHNICAL_FLAGS:--s} -DMULLE_VIBECODING=NO test craft
       return $?
    fi
@@ -329,176 +542,671 @@ sde::howto::ensure_dependencies_crafted()
 }
 
 #
-# Howtos are installed by extensions into share/sde/howto/
-# local howtos are created in asset/howto/
-# howtos are also available via dependencies as ${DEPENDENCY_DIR}/.../share/${name}/howto
-# similiar to how dependency toc works
-#
-# So we gather these in a predictable way and give them numbers
+# Consumed howtos live in the global brain store. Extensions publish a
+# BRAIN.md and subscribe it; they do not install a howto payload.
 #
 #
-# Extract keywords from a howto file's HTML comment
+# Portable frontmatter contract for howto files. This is a constrained YAML
+# subset, not general YAML:
+#
+#   ---
+#   key: value
+#   ---
+#
+# The opening fence must be line 1, keys are [a-z][a-z0-9_-]*, values are
+# single-line and lists are comma separated. No nesting, no block scalars.
+# It is deliberately parseable with shell parameter expansion.
+#
+
+sde::howto::_is_frontmatter_fence()
+{
+   local line="$1"
+
+   line="${line%$'\r'}"
+   case "${line}" in
+      '---')
+         return 0
+      ;;
+
+      '---'*)
+         line="${line#'---'}"
+         line="${line// /}"
+         line="${line//$'\t'/}"
+         [ -z "${line}" ]
+         return $?
+      ;;
+   esac
+
+   return 1
+}
+
+
+sde::howto::_trim_meta_value()
+{
+   local text="$1"
+
+   text="${text#"${text%%[!$' \t']*}"}"
+   text="${text%"${text##*[!$' \t']}"}"
+   RVAL="${text}"
+}
+
+
+sde::howto::_normalize_keywords()
+{
+   local input="$1"
+   local token
+   local rest
+   local result=""
+
+   rest="${input}"
+   while [ -n "${rest}" ]
+   do
+      token="${rest%%,*}"
+      if [ "${token}" = "${rest}" ]
+      then
+         rest=""
+      else
+         rest="${rest#*,}"
+      fi
+
+      sde::howto::_trim_meta_value "${token}"
+      token="${RVAL}"
+      [ -z "${token}" ] && continue
+
+      if [ -z "${result}" ]
+      then
+         result="${token}"
+      else
+         result="${result}, ${token}"
+      fi
+   done
+
+   RVAL="${result}"
+}
+
+
+sde::howto::r_howto_meta_load()
+{
+   local file="$1"
+   local line
+   local key
+   local value
+   local rest
+   local line_number=0
+   local in_frontmatter='NO'
+   local frontmatter_done='NO'
+   local frontmatter_found='NO'
+   local in_code='NO'
+   local summary_started='NO'
+   local summary_done='NO'
+   local body_summary=""
+   local body_title=""
+   local legacy_keywords=""
+   local legacy_keywords_seen='NO'
+
+   HOWTO_META_HAS_FRONTMATTER='NO'
+   HOWTO_META_KEYS=""
+   HOWTO_META_TITLE=""
+   HOWTO_META_SUMMARY=""
+   HOWTO_META_KEYWORDS=""
+   HOWTO_META_KEYWORDS_DISPLAY=""
+   HOWTO_META_UPDATED=""
+   HOWTO_META_DATE=""
+   HOWTO_META_MEMBER=""
+   HOWTO_META_DISPLAY_TITLE=""
+
+   [ -f "${file}" ] || return 1
+
+   while IFS= read -r line || [ -n "${line}" ]
+   do
+      line_number=$((line_number + 1))
+      line="${line%$'\r'}"
+
+      if [ ${line_number} -eq 1 ]
+      then
+         if sde::howto::_is_frontmatter_fence "${line}"
+         then
+            in_frontmatter='YES'
+            continue
+         fi
+         frontmatter_done='YES'
+      fi
+
+      if [ "${in_frontmatter}" = 'YES' ]
+      then
+         if sde::howto::_is_frontmatter_fence "${line}"
+         then
+            in_frontmatter='NO'
+            frontmatter_done='YES'
+            frontmatter_found='YES'
+            continue
+         fi
+
+         key="${line%%:*}"
+         if [ "${key}" = "${line}" ]
+         then
+            continue
+         fi
+
+         case "${key}" in
+            [a-z]*)
+            ;;
+            *)
+               continue
+            ;;
+         esac
+
+         case "${key}" in
+            *[!a-z0-9_-]*)
+               continue
+            ;;
+         esac
+
+         value="${line#*:}"
+         sde::howto::_trim_meta_value "${value}"
+         value="${RVAL}"
+
+         case "${value}" in
+            \"*\")
+               value="${value#\"}"
+               value="${value%\"}"
+            ;;
+
+            \'*\')
+               value="${value#\'}"
+               value="${value%\'}"
+            ;;
+         esac
+
+         if [ -z "${HOWTO_META_KEYS}" ]
+         then
+            HOWTO_META_KEYS="${key}=${value}"
+         else
+            HOWTO_META_KEYS="${HOWTO_META_KEYS}
+${key}=${value}"
+         fi
+
+         case "${key}" in
+            title)
+               HOWTO_META_TITLE="${value}"
+            ;;
+
+            summary)
+               HOWTO_META_SUMMARY="${value}"
+            ;;
+
+            keywords)
+               HOWTO_META_KEYWORDS="${value}"
+            ;;
+
+            updated)
+               HOWTO_META_UPDATED="${value}"
+            ;;
+
+            date)
+               HOWTO_META_DATE="${value}"
+            ;;
+         esac
+         continue
+      fi
+
+      if [ "${frontmatter_done}" = 'NO' ]
+      then
+         continue
+      fi
+
+      case "${line}" in
+         '<!--'*)
+            rest="${line#<!--}"
+            sde::howto::_trim_meta_value "${rest}"
+            rest="${RVAL}"
+            case "${rest}" in
+               [Kk]eywords:*)
+                  if [ "${legacy_keywords_seen}" = 'NO' ]
+                  then
+                     rest="${rest#*eywords:}"
+                     rest="${rest%-->*}"
+                     sde::howto::_trim_meta_value "${rest}"
+                     legacy_keywords="${RVAL}"
+                     legacy_keywords_seen='YES'
+                  fi
+               ;;
+            esac
+         ;;
+      esac
+
+      if [ -z "${body_title}" ]
+      then
+         case "${line}" in
+            '#'[[:space:]]*)
+               rest="${line#\#}"
+               sde::howto::_trim_meta_value "${rest}"
+               body_title="${RVAL}"
+            ;;
+         esac
+      fi
+
+      if [ "${summary_done}" = 'NO' ]
+      then
+         if [ "${summary_started}" = 'NO' ]
+         then
+            case "${line}" in
+               '')
+                  continue
+               ;;
+
+               '#'*)
+                  continue
+               ;;
+
+               '<!--'*)
+                  continue
+               ;;
+
+               '```'*)
+                  if [ "${in_code}" = 'YES' ]
+                  then
+                     in_code='NO'
+                  else
+                     in_code='YES'
+                  fi
+                  continue
+               ;;
+            esac
+
+            if [ "${in_code}" = 'YES' ]
+            then
+               continue
+            fi
+
+            body_summary="${line}"
+            summary_started='YES'
+         else
+            case "${line}" in
+               ''|'#'*|'```'*)
+                  summary_done='YES'
+               ;;
+
+               '<!--'*)
+               ;;
+
+               *)
+                  body_summary="${body_summary} ${line}"
+               ;;
+            esac
+         fi
+      fi
+   done < "${file}"
+
+   HOWTO_META_HAS_FRONTMATTER="${frontmatter_found}"
+
+   if [ -z "${HOWTO_META_TITLE}" ]
+   then
+      HOWTO_META_TITLE="${body_title}"
+   fi
+
+   if [ -z "${HOWTO_META_SUMMARY}" ]
+   then
+      HOWTO_META_SUMMARY="${body_summary}"
+   fi
+
+   if [ -n "${HOWTO_META_KEYWORDS}" ]
+   then
+      sde::howto::_normalize_keywords "${HOWTO_META_KEYWORDS}"
+      HOWTO_META_KEYWORDS_DISPLAY="${RVAL}"
+   elif [ "${legacy_keywords_seen}" = 'YES' ]
+   then
+      HOWTO_META_KEYWORDS="${legacy_keywords}"
+      HOWTO_META_KEYWORDS_DISPLAY="${legacy_keywords}"
+   fi
+
+   sde::howto::r_howto_member_name "${file}"
+   HOWTO_META_MEMBER="${RVAL}"
+
+   if [ -z "${HOWTO_META_TITLE}" ]
+   then
+      HOWTO_META_DISPLAY_TITLE="${HOWTO_META_MEMBER}"
+   else
+      HOWTO_META_DISPLAY_TITLE="${HOWTO_META_TITLE}"
+   fi
+
+   return 0
+}
+
+
+#
+# Return the line number of the closing frontmatter fence in RVAL.
+# Returns 1 if the file has no well-formed frontmatter block.
+#
+sde::howto::r_howto_meta_end()
+{
+   local file="$1"
+   local line
+   local line_number=0
+
+   RVAL=""
+
+   [ -f "${file}" ] || return 1
+
+   while IFS= read -r line || [ -n "${line}" ]
+   do
+      line_number=$((line_number + 1))
+      line="${line%$'\r'}"
+
+      if [ ${line_number} -eq 1 ]
+      then
+         sde::howto::_is_frontmatter_fence "${line}" || return 1
+         continue
+      fi
+
+      if sde::howto::_is_frontmatter_fence "${line}"
+      then
+         RVAL="${line_number}"
+         return 0
+      fi
+   done < "${file}"
+
+   return 1
+}
+
+
+#
+# Return the value of a frontmatter key in RVAL. Surrounding quotes are
+# stripped and whitespace is trimmed. Unknown keys yield an empty RVAL.
+#
+sde::howto::r_howto_meta()
+{
+   local file="$1"
+   local key="$2"
+   local line
+
+   RVAL=""
+
+   [ -f "${file}" ] || return 1
+   [ -z "${key}" ] && return 1
+
+   sde::howto::r_howto_meta_load "${file}" || return 1
+   [ "${HOWTO_META_HAS_FRONTMATTER}" = 'YES' ] || return 1
+
+   while IFS= read -r line
+   do
+      case "${line}" in
+         "${key}="*)
+            RVAL="${line#*=}"
+            return 0
+         ;;
+      esac
+   done <<EOF
+${HOWTO_META_KEYS}
+EOF
+
+   return 0
+}
+
+
+#
+# Return the file's member name in RVAL: the last path component without
+# extension. A trailing "index" resolves to its topic.
+#
+sde::howto::r_howto_member_name()
+{
+   local filepath="$1"
+   local relpath
+   local member
+
+   relpath="${filepath##*howto/}"
+   relpath="${relpath%.md}"
+   member="${relpath##*/}"
+
+   if [ "${member}" = 'index' ] && [ "${relpath}" != "${member}" ]
+   then
+      relpath="${relpath%/*}"
+      member="${relpath##*/}"
+   fi
+
+   if [ -z "${member}" ] || [ "${member}" = 'index' ]
+   then
+      r_extensionless_basename "${filepath}"
+      member="${RVAL}"
+   fi
+
+   RVAL="${member}"
+}
+
+
+#
+# Return the note title in RVAL. Precedence: frontmatter "title", then the
+# first Markdown heading of the body, then the member name.
+#
+sde::howto::r_howto_title()
+{
+   local file="$1"
+
+   RVAL=""
+
+   [ -f "${file}" ] || return 1
+
+   sde::howto::r_howto_meta_load "${file}" || return 1
+   RVAL="${HOWTO_META_DISPLAY_TITLE}"
+   return 0
+}
+
+
+#
+# Return a one-line summary in RVAL. Uses the frontmatter "summary" if
+# present, otherwise the first non-heading paragraph of the body.
+#
+sde::howto::r_howto_summary()
+{
+   local file="$1"
+
+   RVAL=""
+
+   [ -f "${file}" ] || return 1
+
+   sde::howto::r_howto_meta_load "${file}" || return 1
+   RVAL="${HOWTO_META_SUMMARY}"
+   return 0
+}
+
+
+#
+# Fold a summary onto one line and truncate it for columnar display.
+#
+sde::howto::r_truncate_summary()
+{
+   local text="$1"
+   local width="${2:-60}"
+   local keep
+
+   text="${text//$'\n'/ }"
+
+   if [ ${#text} -le ${width} ]
+   then
+      RVAL="${text}"
+      return 0
+   fi
+
+   keep=$((width - 3))
+   RVAL="${text:0:${keep}}..."
+}
+
+
+#
+# Escape a string for use as a JSON string value.
+#
+sde::howto::r_json_escape()
+{
+   local text="$1"
+
+   text="${text//$'\t'/ }"
+   text="${text//$'\n'/ }"
+   text="${text//$'\r'/ }"
+   text="${text//\\/\\\\}"
+   text="${text//\"/\\\"}"
+   RVAL="${text}"
+}
+
+
+#
+# Turn a comma-separated keyword list into a JSON array body.
+#
+sde::howto::r_json_keyword_array()
+{
+   local keywords="$1"
+   local saved_IFS
+   local token
+   local result=""
+
+   if [ ! -z "${keywords}" ]
+   then
+      saved_IFS="${IFS}"
+      IFS=', '
+      for token in ${keywords}
+      do
+         [ -z "${token}" ] && continue
+         sde::howto::r_json_escape "${token}"
+         if [ -z "${result}" ]
+         then
+            result="\"${RVAL}\""
+         else
+            result="${result},\"${RVAL}\""
+         fi
+      done
+      IFS="${saved_IFS}"
+   fi
+
+   RVAL="${result}"
+}
+
+
+#
+# Extract keywords from a howto file. Frontmatter "keywords" wins, the
+# legacy HTML comment is the fallback.
 # Returns keywords in RVAL as comma-separated string
 #
 sde::howto::r_extract_keywords()
 {
    local file="$1"
-   
+
    RVAL=""
-   
-   # Look for keywords comment line: <!-- keywords: word1, word2, word3 -->
-   local keywords_line
-   keywords_line="$(grep -i '^<!--[[:space:]]*[Kk]eywords:' "${file}" 2>/dev/null | head -n 1)"
-   
-   if [ ! -z "${keywords_line}" ]
-   then
-      # Extract keywords between "keywords:" and "-->"
-      keywords_line="${keywords_line#*eywords:}"
-      keywords_line="${keywords_line%-->*}"
-      
-      # Trim whitespace
-      RVAL="$(echo "${keywords_line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-    fi
+
+   [ -f "${file}" ] || return 0
+
+   sde::howto::r_howto_meta_load "${file}" || return 0
+   RVAL="${HOWTO_META_KEYWORDS_DISPLAY}"
 }
 
 
 #
-# Collect howto roots for both legacy flat files and role/topic bundles.
-# Returns colon-separated directories in precedence order.
+# Build the keyword union for a bundle map (member;filepath records).
+# Keywords are canonicalized, lowercased, deduped, and sorted.
+#
+sde::howto::r_collect_bundle_keywords()
+{
+   local map="$1"
+   local line
+   local file
+   local keywords
+   local token
+   local all=""
+   local result
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+      file="${line#*;}"
+
+      sde::howto::r_howto_meta_load "${file}"
+      keywords="${HOWTO_META_KEYWORDS_DISPLAY}"
+      [ -z "${keywords}" ] && continue
+
+      while [ -n "${keywords}" ]
+      do
+         token="${keywords%%,*}"
+         if [ "${token}" = "${keywords}" ]
+         then
+            keywords=""
+         else
+            keywords="${keywords#*,}"
+         fi
+
+         sde::howto::_trim_meta_value "${token}"
+         token="${RVAL}"
+         [ -z "${token}" ] && continue
+
+         sde::howto::r_canonical_keyword "${token}"
+         r_add_line "${all}" "${RVAL}"
+         all="${RVAL}"
+      done
+   done <<EOF
+${map}
+EOF
+
+   if [ -z "${all}" ]
+   then
+      RVAL=""
+      return 0
+   fi
+
+   result="$(printf '%s\n' "${all}" | LC_ALL=C sort -u | paste -sd, -)"
+   result="${result//,/, }"
+   RVAL="${result}"
+}
+
+
+#
+# Collect howto roots for all brains in the global store. Roots are an
+# unordered set: their glob order is not semantic.
 #
 sde::howto::r_collect_howto_roots()
 {
    log_entry "sde::howto::r_collect_howto_roots" "$@"
 
+   local brain_dir
+   local brain_root
    local roots=""
-   local use_etc='NO'
-   local global_use_etc='NO'
-   local dependency_dir
-   local search_dir
-   local repo
-   local platforms
-   local searchpath=':Release:Debug:RelDebug'
 
-   if [ -d "${HOME}/.mulle/etc/howto" ]
+   # A publisher may point at an explicit source tree. This is not a
+   # consumption root and is only used by `howto brain`.
+   if [ ! -z "${MULLE_SDE_HOWTO_ROOTS}" ]
    then
-      global_use_etc='YES'
-      r_colon_concat "${roots}" "${HOME}/.mulle/etc/howto"
-      roots="${RVAL}"
+      RVAL="${MULLE_SDE_HOWTO_ROOTS}"
+      return 0
    fi
 
-   if [ "${global_use_etc}" = 'NO' ] && [ -d "${HOME}/.mulle/share/sde/howto" ]
-   then
-      r_colon_concat "${roots}" "${HOME}/.mulle/share/sde/howto"
-      roots="${RVAL}"
-   fi
+   # All consumed howtos live in the global brain store. Each brain's
+   # generated `howto/` directory is a normal howto root.
+   sde::howto::r_brain_cache_root
+   brain_root="${RVAL}"
 
-   if [ -d ".mulle/etc/howto" ]
+   if [ -d "${brain_root}" ]
    then
-      use_etc='YES'
-      r_colon_concat "${roots}" ".mulle/etc/howto"
-      roots="${RVAL}"
-   fi
-
-   if [ "${use_etc}" = 'NO' ] && [ -d ".mulle/share/sde/howto" ]
-   then
-      r_colon_concat "${roots}" ".mulle/share/sde/howto"
-      roots="${RVAL}"
-   fi
-
-   if [ -d "asset/howto" ]
-   then
-      r_colon_concat "${roots}" "asset/howto"
-      roots="${RVAL}"
-   fi
-
-   local subdirs="demo:test"
-   local subdir
-   if [ ! -z "${MULLE_SDE_TEST_PATH}" ]
-   then
-      r_colon_concat "${subdirs}" "${MULLE_SDE_TEST_PATH}"
-      subdirs="${RVAL}"
-   fi
-
-   .foreachpath subdir in ${subdirs}
-   .do
-      if [ -d "${subdir}/.mulle/etc/howto" ]
-      then
-         r_colon_concat "${roots}" "${subdir}/.mulle/etc/howto"
+      shell_enable_nullglob
+      for brain_dir in "${brain_root}"/*
+      do
+         [ -d "${brain_dir}/howto" ] || continue
+         r_colon_concat "${roots}" "${brain_dir}/howto"
          roots="${RVAL}"
-      fi
+      done
+      shell_disable_nullglob
+   fi
 
-      if [ -d "${subdir}/.mulle/share/sde/howto" ]
-      then
-         r_colon_concat "${roots}" "${subdir}/.mulle/share/sde/howto"
-         roots="${RVAL}"
-      fi
-
-      if [ -d "${subdir}/asset/howto" ]
-      then
-         r_colon_concat "${roots}" "${subdir}/asset/howto"
-         roots="${RVAL}"
-      fi
-   .done
-
-   dependency_dir="$(rexekutor mulle-sde ${MULLE_TECHNICAL_FLAGS} dependency-dir 2>/dev/null)" || true
-
-   if [ ! -z "${dependency_dir}" ] && [ -d "${dependency_dir}" ]
+   if [ ! -z "${roots}" ]
    then
-      local platform_dirs=":"
-      local platform
-      local platform_dir
-
-      platforms="$(rexekutor mulle-sde environment get MULLE_SOURCETREE_PLATFORMS 2>/dev/null)" || true
-
-      if [ ! -z "${platforms}" ]
-      then
-         for platform in ${platforms}
-         do
-            if [ -d "${dependency_dir}/${platform}" ]
-            then
-               r_colon_concat "${platform_dirs}" "${platform}"
-               platform_dirs="${RVAL}"
-            fi
-         done
-      fi
-
-      .foreachpath platform_dir in ${platform_dirs}
-      .do
-         .foreachpath subdir in ${searchpath}
-         .do
-            if [ -z "${platform_dir}" ]
-            then
-               search_dir="${dependency_dir}/${subdir}/share"
-            else
-               search_dir="${dependency_dir}/${platform_dir}/${subdir}/share"
-            fi
-
-            if [ -d "${search_dir}" ]
-            then
-               shell_enable_nullglob
-               for repo in "${search_dir}"/*
-               do
-                  [ -e "${repo}" ] || continue
-                  if [ -d "${repo}/howto" ]
-                  then
-                     r_colon_concat "${roots}" "${repo}/howto"
-                     roots="${RVAL}"
-                  fi
-               done
-               shell_disable_nullglob
-               .break
-            fi
-         .done
-      .done
+      roots="$(printf '%s\n' "${roots}" | tr ':' '\n' | LC_ALL=C sort | tr '\n' ':')"
+      roots="${roots%:}"
    fi
 
    RVAL="${roots}"
 }
 
-
 #
 # Collect bundle entries as newline-separated records:
 #   role;topic;member;filepath
+#
+# Entries are not shadowed. The same ID may exist in more than one brain;
+# callers decide whether to qualify or report the candidates.
 #
 sde::howto::r_collect_bundle_entries()
 {
@@ -506,6 +1214,7 @@ sde::howto::r_collect_bundle_entries()
 
    local roots
    local root
+   local file_root
    local entries=""
    local files
    local howto
@@ -514,22 +1223,41 @@ sde::howto::r_collect_bundle_entries()
    local rest
    local topic
    local member
+   local key
+   local seen=""
+   local -a find_roots
 
    sde::howto::r_collect_howto_roots
    roots="${RVAL}"
 
+   find_roots=()
    .foreachpath root in ${roots}
    .do
-      [ -d "${root}" ] || continue
+      [ -d "${root}" ] || .continue
+      find_roots+=( "${root}" )
+   .done
 
-      files="$(find "${root}" -type f -name '*.md' 2>/dev/null | LC_ALL=C sort)"
-      [ -z "${files}" ] && continue
+   if [ ${#find_roots[@]} -ne 0 ]
+   then
+      files="$(find "${find_roots[@]}" -type f -name '*.md' 2>/dev/null | LC_ALL=C sort)"
 
       while IFS= read -r howto
       do
          [ -z "${howto}" ] && continue
 
-         relpath="${howto#${root}/}"
+         file_root=""
+         for root in "${find_roots[@]}"
+         do
+            case "${howto}" in
+               "${root}/"*)
+                  file_root="${root}"
+                  break
+               ;;
+            esac
+         done
+         [ -z "${file_root}" ] && continue
+
+         relpath="${howto#${file_root}/}"
          case "${relpath}" in
             */*)
                role="${relpath%%/*}"
@@ -555,20 +1283,30 @@ sde::howto::r_collect_bundle_entries()
             ;;
          esac
 
-         r_add_line "${entries}" "${role};${topic};${member};${howto}"
-         entries="${RVAL}"
+         key="${role};${topic};${member}"
+
+         # Do not add the same file twice. Do not use the key to shadow a
+         # note from another brain.
+         if ! find_line "${seen}" "${key};${howto}"
+         then
+            r_add_line "${seen}" "${key};${howto}"
+            seen="${RVAL}"
+
+            r_add_line "${entries}" "${key};${howto}"
+            entries="${RVAL}"
+         fi
       done <<EOF
 ${files}
 EOF
-   .done
+   fi
 
    RVAL="${entries}"
 }
 
 
 #
-# Collect resolved bundle members for a role/topic in precedence order.
-# Returns newline-separated records:
+# Collect bundle members for a role/topic. If brain is given, only that
+# brain is considered. Returns newline-separated records:
 #   member;filepath
 #
 sde::howto::r_collect_bundle_member_map()
@@ -577,6 +1315,7 @@ sde::howto::r_collect_bundle_member_map()
 
    local role="$1"
    local topic="$2"
+   local wanted_brain="${3:-}"
    local entries
    local map=""
    local line
@@ -584,6 +1323,8 @@ sde::howto::r_collect_bundle_member_map()
    local line_topic
    local member
    local filepath
+   local brain
+   local seen_paths=""
 
    [ -z "${role}" ] && fail "Missing role"
    [ -z "${topic}" ] && fail "Missing topic"
@@ -605,8 +1346,18 @@ sde::howto::r_collect_bundle_member_map()
       [ "${line_role}" = "${role}" ] || continue
       [ "${line_topic}" = "${topic}" ] || continue
 
-      if ! grep -q "^${member};" <<< "${map}"
+      if [ ! -z "${wanted_brain}" ]
       then
+         sde::howto::r_brain_for_howto_path "${filepath}"
+         brain="${RVAL}"
+         [ "${brain}" = "${wanted_brain}" ] || continue
+      fi
+
+      if ! find_line "${seen_paths}" "${filepath}"
+      then
+         r_add_line "${seen_paths}" "${filepath}"
+         seen_paths="${RVAL}"
+
          r_add_line "${map}" "${member};${filepath}"
          map="${RVAL}"
       fi
@@ -619,8 +1370,140 @@ EOF
 
 
 #
+# Collect the filepaths of a bundle member across all brains (or one brain).
+# Returns newline-separated filepaths in RVAL and the count as return code.
+#
+sde::howto::r_collect_bundle_member_candidates()
+{
+   log_entry "sde::howto::r_collect_bundle_member_candidates" "$@"
+
+   local role="$1"
+   local topic="$2"
+   local member="${3:-index}"
+   local wanted_brain="${4:-}"
+   local entries
+   local line
+   local line_role
+   local line_topic
+   local line_member
+   local filepath
+   local brain
+   local candidates=""
+   local seen_paths=""
+   local count=0
+
+   sde::howto::r_collect_bundle_entries
+   entries="${RVAL}"
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      line_role="${line%%;*}"
+      line="${line#*;}"
+      line_topic="${line%%;*}"
+      line="${line#*;}"
+      line_member="${line%%;*}"
+      filepath="${line#*;}"
+
+      [ "${line_role}" = "${role}" ] || continue
+      [ "${line_topic}" = "${topic}" ] || continue
+      [ "${line_member}" = "${member}" ] || continue
+
+      if [ ! -z "${wanted_brain}" ]
+      then
+         sde::howto::r_brain_for_howto_path "${filepath}"
+         brain="${RVAL}"
+         [ "${brain}" = "${wanted_brain}" ] || continue
+      fi
+
+      if ! find_line "${seen_paths}" "${filepath}"
+      then
+         r_add_line "${seen_paths}" "${filepath}"
+         seen_paths="${RVAL}"
+
+         r_add_line "${candidates}" "${filepath}"
+         candidates="${RVAL}"
+         count=$((count + 1))
+      fi
+   done <<EOF
+${entries}
+EOF
+
+   RVAL="${candidates}"
+   return ${count}
+}
+
+
+#
+# Format ambiguous resolver candidates for display. Sets
+# HOWTO_RESOLVE_CANDIDATES to brain/id;summary records.
+#
+sde::howto::_set_resolve_candidates()
+{
+   local candidates="$1"
+   local filepath
+   local id
+   local summary
+   local result=""
+
+   HOWTO_RESOLVE_CANDIDATES=""
+
+   while IFS= read -r filepath
+   do
+      [ -z "${filepath}" ] && continue
+
+      sde::howto::r_howto_id "${filepath}"
+      id="${RVAL}"
+      sde::howto::r_howto_summary "${filepath}"
+      summary="${RVAL}"
+
+      r_add_line "${result}" "${id};${summary}"
+      result="${RVAL}"
+   done <<EOF
+${candidates}
+EOF
+
+   HOWTO_RESOLVE_CANDIDATES="${result}"
+}
+
+
+#
+# Print ambiguous candidates to stderr, one brain/id and summary per line.
+#
+sde::howto::emit_resolve_candidates()
+{
+   local candidates="${1:-${HOWTO_RESOLVE_CANDIDATES}}"
+   local line
+   local id
+   local summary
+
+   [ -z "${candidates}" ] && return 0
+
+   log_error "More than one howto provides this ID. Qualify it with a brain:"
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+      id="${line%%;*}"
+      summary="${line#*;}"
+      if [ ! -z "${summary}" ]
+      then
+         printf "   %s  %s\n" "${id}" "${summary}" >&2
+      else
+         printf "   %s\n" "${id}" >&2
+      fi
+   done <<EOF
+${candidates}
+EOF
+}
+
+
+#
 # Resolve a specific bundle member. If member is empty, defaults to "index".
-# Returns the filepath in RVAL.
+# If brain is empty, the ID is resolved across all brains. Returns:
+#   0  unique match, filepath in RVAL
+#   1  no match
+#   2  ambiguous, candidates in HOWTO_RESOLVE_CANDIDATES
 #
 sde::howto::r_resolve_bundle_member()
 {
@@ -629,30 +1512,33 @@ sde::howto::r_resolve_bundle_member()
    local role="$1"
    local topic="$2"
    local member="${3:-index}"
-   local map
-   local line
-   local line_member
+   local wanted_brain="${4:-}"
+   local candidates
+   local count
    local filepath
+   local first
 
-   sde::howto::r_collect_bundle_member_map "${role}" "${topic}"
-   map="${RVAL}"
+   HOWTO_RESOLVE_CANDIDATES=""
 
-   while IFS= read -r line
-   do
-      [ -z "${line}" ] && continue
-      line_member="${line%%;*}"
-      filepath="${line#*;}"
-      if [ "${line_member}" = "${member}" ]
-      then
-         RVAL="${filepath}"
+   sde::howto::r_collect_bundle_member_candidates "${role}" "${topic}" "${member}" "${wanted_brain}"
+   count=$?
+   candidates="${RVAL}"
+
+   case ${count} in
+      0)
+         RVAL=""
+         return 1
+      ;;
+
+      1)
+         RVAL="${candidates}"
          return 0
-      fi
-   done <<EOF
-${map}
-EOF
+      ;;
+   esac
 
+   sde::howto::_set_resolve_candidates "${candidates}"
    RVAL=""
-   return 1
+   return 2
 }
 
 
@@ -661,6 +1547,11 @@ sde::howto::r_resolve_bundle_shortcut()
    local identifier="$1"
 
    case "${identifier}" in
+      dependency)
+         RVAL="coder;dependencies"
+         return 0
+      ;;
+
       test|testing)
          RVAL="verifier;testing"
          return 0
@@ -672,12 +1563,190 @@ sde::howto::r_resolve_bundle_shortcut()
 }
 
 
+#
+# Split an optional brain/ prefix from an ID. Sets HOWTO_IDENTIFIER_BRAIN and
+# returns the remaining ID in RVAL. A first path component is a brain only if
+# the store has a matching brain.
+#
+sde::howto::r_split_brain_prefix()
+{
+   local identifier="$1"
+   local brain_root
+   local first
+   local result
+
+   HOWTO_IDENTIFIER_BRAIN=""
+   result="${identifier}"
+
+   case "${identifier}" in
+      */*)
+         first="${identifier%%/*}"
+
+         sde::howto::r_brain_cache_root
+         brain_root="${RVAL}"
+
+         if [ -d "${brain_root}/${first}/howto" ]
+         then
+            HOWTO_IDENTIFIER_BRAIN="${first}"
+            result="${identifier#*/}"
+         fi
+      ;;
+   esac
+
+   RVAL="${result}"
+}
+
+
+#
+# Resolve an ID of the form [brain/]role/topic[/member]. Falls back to the
+# implicit coder role and to shortcuts. Returns:
+#   0  unique match, filepath in RVAL
+#   1  no match
+#   2  ambiguous, candidates in HOWTO_RESOLVE_CANDIDATES
+#
+sde::howto::r_resolve_identifier()
+{
+   local identifier="$1"
+   local wanted_brain="${2:-}"
+   local role
+   local rest
+   local topic
+   local member
+   local shortcut_role
+   local shortcut_topic
+   local rc
+
+   HOWTO_RESOLVE_CANDIDATES=""
+
+   if [ -z "${wanted_brain}" ]
+   then
+      sde::howto::r_split_brain_prefix "${identifier}"
+      identifier="${RVAL}"
+      wanted_brain="${HOWTO_IDENTIFIER_BRAIN}"
+   fi
+
+   case "${identifier}" in
+      */*/*)
+         role="${identifier%%/*}"
+         rest="${identifier#*/}"
+         topic="${rest%%/*}"
+         member="${rest#${topic}/}"
+         sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}" "${wanted_brain}"
+         return $?
+      ;;
+
+      */*)
+         role="${identifier%%/*}"
+         topic="${identifier#*/}"
+         sde::howto::r_resolve_bundle_member "${role}" "${topic}" 'index' "${wanted_brain}"
+         rc=$?
+         [ ${rc} -ne 1 ] && return ${rc}
+
+         sde::howto::r_resolve_bundle_member "${topic}" "${role}" 'index' "${wanted_brain}"
+         rc=$?
+         [ ${rc} -ne 1 ] && return ${rc}
+
+         role='coder'
+         topic="${identifier%%/*}"
+         member="${identifier#*/}"
+         sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}" "${wanted_brain}"
+         return $?
+      ;;
+   esac
+
+   sde::howto::r_resolve_bundle_member 'coder' "${identifier}" 'index' "${wanted_brain}"
+   rc=$?
+   [ ${rc} -ne 1 ] && return ${rc}
+
+   if sde::howto::r_resolve_bundle_shortcut "${identifier}"
+   then
+      shortcut_role="${RVAL%%;*}"
+      shortcut_topic="${RVAL#*;}"
+
+      sde::howto::r_resolve_bundle_member "${shortcut_role}" "${shortcut_topic}" 'index' "${wanted_brain}"
+      return $?
+   fi
+
+   RVAL=""
+   return 1
+}
+
+
+#
+# Print the frontmatter block including the fences, if any.
+#
+sde::howto::_emit_frontmatter()
+{
+   local filepath="$1"
+   local end
+
+   if ! sde::howto::r_howto_meta_end "${filepath}"
+   then
+      return 0
+   fi
+
+   end="${RVAL}"
+   rexekutor sed -n "1,${end}p" "${filepath}"
+}
+
+
+#
+# Emit a howto file. Frontmatter and comment lines are stripped by default,
+# the summary is printed before the body.
+#
+# Modes: body (default), summary, meta, raw
+#
 sde::howto::emit_howto_file()
 {
    local filepath="$1"
+   local mode="${2:-${HOWTO_EMIT_MODE:-body}}"
+   local end
+   local summary
 
    log_verbose "Showing howto from ${filepath}"
-   rexekutor grep -v '^<!--' "${filepath}"
+
+   # Subscribed brain stubs fetch their note body on demand.
+   if sde::howto::r_materialize_brain_note "${filepath}"
+   then
+      filepath="${RVAL}"
+   fi
+
+   case "${mode}" in
+      'raw')
+         rexekutor cat "${filepath}"
+         return 0
+      ;;
+
+      'meta')
+         sde::howto::_emit_frontmatter "${filepath}"
+         return 0
+      ;;
+
+      'summary')
+         sde::howto::r_howto_summary "${filepath}"
+         [ -z "${RVAL}" ] || printf "%s\n" "${RVAL}"
+         return 0
+      ;;
+   esac
+
+   end=0
+   if sde::howto::r_howto_meta_end "${filepath}"
+   then
+      end="${RVAL}"
+   fi
+
+   sde::howto::r_howto_summary "${filepath}"
+   summary="${RVAL}"
+
+   if [ ! -z "${summary}" ]
+   then
+      printf "%s\n\n" "${summary}"
+   fi
+
+   rexekutor awk -v start="${end}" '
+      NR <= start || /^<!--/ { next }
+      { print }
+   ' "${filepath}"
 }
 
 
@@ -692,6 +1761,24 @@ sde::howto::_emit_bundle_map()
    local member
    local filepath
    local remainder=""
+   local filtered=""
+
+   if [ "${HOWTO_INCLUDE_DEPRECATED:-NO}" != 'YES' ]
+   then
+      while IFS= read -r line
+      do
+         [ -z "${line}" ] && continue
+         if ! sde::howto::r_howto_is_deprecated "${line#*;}"
+         then
+            r_add_line "${filtered}" "${line}"
+            filtered="${RVAL}"
+         fi
+      done <<EOF
+${map}
+EOF
+      map="${filtered}"
+      [ -z "${map}" ] && return 0
+   fi
 
    for member in index quirks patterns
    do
@@ -985,9 +2072,21 @@ sde::howto::files()
       role="${OPTION_ROLE}"
       topic="${OPTION_TOPIC}"
    else
-      role="$1"
-      topic="$2"
-      [ $# -gt 2 ] && sde::howto::files_usage "Too many arguments"
+      case $# in
+         1)
+            role='coder'
+            topic="$1"
+         ;;
+
+         2)
+            role="$1"
+            topic="$2"
+         ;;
+
+         *)
+            [ $# -gt 2 ] && sde::howto::files_usage "Too many arguments"
+         ;;
+      esac
    fi
 
    [ -z "${role}" ] && sde::howto::files_usage "Missing role"
@@ -1032,6 +2131,8 @@ EOF
    then
       printf "%s\n" "${remainder}" | LC_ALL=C sort
    fi
+
+   log_info "Show a member with: ${MULLE_USAGE_NAME} howto show --role ${role} --topic ${topic} --file <member>"
 }
 
 
@@ -1054,6 +2155,7 @@ sde::howto::load()
    local map
    local OPTION_ROLE
    local OPTION_TOPIC
+   local OPTION_INCLUDE_DEPRECATED='NO'
 
    while [ $# -ne 0 ]
    do
@@ -1074,6 +2176,10 @@ sde::howto::load()
             OPTION_TOPIC="$1"
          ;;
 
+         --include-deprecated)
+            OPTION_INCLUDE_DEPRECATED='YES'
+         ;;
+
          -*)
             sde::howto::load_usage "Unknown option \"$1\""
          ;;
@@ -1091,9 +2197,21 @@ sde::howto::load()
       role="${OPTION_ROLE}"
       topic="${OPTION_TOPIC}"
    else
-      role="$1"
-      topic="$2"
-      [ $# -gt 2 ] && sde::howto::load_usage "Too many arguments"
+      case $# in
+         1)
+            role='coder'
+            topic="$1"
+         ;;
+
+         2)
+            role="$1"
+            topic="$2"
+         ;;
+
+         *)
+            [ $# -gt 2 ] && sde::howto::load_usage "Too many arguments"
+         ;;
+      esac
    fi
 
    [ -z "${role}" ] && sde::howto::load_usage "Missing role"
@@ -1104,6 +2222,7 @@ sde::howto::load()
 
    [ -z "${map}" ] && fail "No howto bundle '${role}/${topic}' found"
 
+   HOWTO_INCLUDE_DEPRECATED="${OPTION_INCLUDE_DEPRECATED}"
    sde::howto::_emit_bundle_map "${map}"
 }
 
@@ -1117,7 +2236,8 @@ sde::howto::r_canonical_keyword()
 {
    local keyword="$1"
 
-   keyword="$(printf '%s' "${keyword}" | tr '[:upper:]' '[:lower:]')"
+   r_lowercase "${keyword}"
+   keyword="${RVAL}"
 
    case "${keyword}" in
       obj|objective-c|objectivec|objective_c)
@@ -1133,56 +2253,96 @@ sde::howto::r_canonical_keyword()
 
 
 #
-# Helper function to check if file matches keyword.
-# Checks the display name, the title (first line) and the parsed keyword
-# list (wherever the "Keywords:" comment happens to live in the file).
+# Escape a string for a POSIX extended regular expression.
 #
-sde::howto::r_matches_keyword()
+sde::howto::r_escape_regex()
 {
-   local file="$1"
+   local text="$1"
+
+   RVAL="$(printf '%s' "${text}" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+}
+
+
+#
+# Match a canonical token against text at word boundaries.
+#
+sde::howto::r_matches_word_boundary()
+{
+   local text="$1"
+   local token="$2"
+
+   [ -z "${token}" ] && return 0
+
+   r_lowercase "${text}"
+   text="${RVAL}"
+
+   case "${text}" in
+      "${token}"|"${token}"[!A-Za-z0-9_]*|*[!A-Za-z0-9_]"${token}"|*[!A-Za-z0-9_]"${token}"[!A-Za-z0-9_]*)
+         return 0
+      ;;
+   esac
+
+   return 1
+}
+
+
+#
+# Split a query into canonical keyword tokens. Tokens are separated by
+# whitespace or commas. Returns newline-separated tokens in RVAL.
+#
+sde::howto::r_keyword_query_tokens()
+{
+   local query="$1"
+   local token
+   local tokens=""
+
+   query="${query//,/ }"
+   for token in ${query}
+   do
+      [ -z "${token}" ] && continue
+
+      sde::howto::r_canonical_keyword "${token}"
+      r_add_line "${tokens}" "${RVAL}"
+      tokens="${RVAL}"
+   done
+
+   RVAL="${tokens}"
+}
+
+
+sde::howto::_matches_loaded_keyword()
+{
+   local id="$1"
    local keyword="$2"
-   local display_name
-   local first_line
-   local keywords
    local canonical_keyword
    local token
    local saved_IFS
 
-   if [ -z "${keyword}" ]
-   then
-      return 0  # No keyword means match all
-   fi
-
    sde::howto::r_canonical_keyword "${keyword}"
    canonical_keyword="${RVAL}"
 
-   # Check display name
-   sde::howto::r_howto_display_name "${file}"
-   display_name="${RVAL}"
-   if rexekutor grep -q -i -- "${keyword}" <<< "${display_name}"
+   if sde::howto::r_matches_word_boundary "${id}" "${canonical_keyword}"
    then
       return 0
    fi
 
-   # Check the title (first line)
-   first_line="$(head -n 1 "${file}" 2>/dev/null)"
-   if rexekutor grep -q -i -- "${keyword}" <<< "${first_line}"
+   if sde::howto::r_matches_word_boundary "${HOWTO_META_DISPLAY_TITLE}" "${canonical_keyword}"
    then
       return 0
    fi
 
-   # Check the parsed keyword list token by token. Use the same parser as
-   # `mulle-sde howto keywords`, so keywords are found no matter which line
-   # the comment is on and "obj"/"objc" compare equal.
-   sde::howto::r_extract_keywords "${file}"
-   keywords="${RVAL}"
+   if sde::howto::r_matches_word_boundary "${HOWTO_META_SUMMARY}" "${canonical_keyword}"
+   then
+      return 0
+   fi
 
-   if [ ! -z "${keywords}" ]
+   if [ ! -z "${HOWTO_META_KEYWORDS_DISPLAY}" ]
    then
       saved_IFS="${IFS}"
       IFS=', '
-      for token in ${keywords}
+      for token in ${HOWTO_META_KEYWORDS_DISPLAY}
       do
+         [ -z "${token}" ] && continue
          sde::howto::r_canonical_keyword "${token}"
          if [ "${RVAL}" = "${canonical_keyword}" ]
          then
@@ -1194,6 +2354,67 @@ sde::howto::r_matches_keyword()
    fi
 
    return 1
+}
+
+
+#
+# Check whether a howto file matches all tokens of a query. Tokens match
+# exactly against keywords and at word boundaries against ID, summary, and
+# title.
+#
+sde::howto::r_matches_keywords()
+{
+   local file="$1"
+   local query="$2"
+   local tokens
+   local token
+   local id
+
+   sde::howto::r_keyword_query_tokens "${query}"
+   tokens="${RVAL}"
+
+   [ -z "${tokens}" ] && return 0
+
+   sde::howto::r_howto_meta_load "${file}" || return 1
+   sde::howto::r_howto_id "${file}"
+   id="${RVAL}"
+
+   while IFS= read -r token
+   do
+      [ -z "${token}" ] && continue
+      if ! sde::howto::_matches_loaded_keyword "${id}" "${token}"
+      then
+         return 1
+      fi
+   done <<EOF
+${tokens}
+EOF
+
+   return 0
+}
+
+
+#
+# Helper function to check if file matches keyword.
+# Keywords match exactly. ID, summary, and title match only at word
+# boundaries.
+#
+sde::howto::r_matches_keyword()
+{
+   local file="$1"
+   local keyword="$2"
+   local id
+
+   if [ -z "${keyword}" ]
+   then
+      return 0  # No keyword means match all
+   fi
+
+   sde::howto::r_howto_meta_load "${file}" || return 1
+   sde::howto::r_howto_id "${file}"
+   id="${RVAL}"
+
+   sde::howto::_matches_loaded_keyword "${id}" "${keyword}"
 }
 
 
@@ -1244,6 +2465,8 @@ sde::howto::r_resolve_display_howtos_for_query()
    local shortcut_role
    local shortcut_topic
    local exact_matches=""
+   local candidates
+   local count
 
    if [ -z "${identifier}" ]
    then
@@ -1251,8 +2474,13 @@ sde::howto::r_resolve_display_howtos_for_query()
       return 1
    fi
 
-   if sde::howto::r_resolve_bundle_member 'coder' "${identifier}" 'index'
+   sde::howto::r_collect_bundle_member_candidates 'coder' "${identifier}" 'index'
+   count=$?
+   candidates="${RVAL}"
+   if [ ${count} -gt 0 ]
    then
+      RVAL="$(printf '%s\n' "${candidates}" | tr '\n' ':')"
+      RVAL="${RVAL%:}"
       return 0
    fi
 
@@ -1260,8 +2488,13 @@ sde::howto::r_resolve_display_howtos_for_query()
    then
       shortcut_role="${RVAL%%;*}"
       shortcut_topic="${RVAL#*;}"
-      if sde::howto::r_resolve_bundle_member "${shortcut_role}" "${shortcut_topic}" 'index'
+      sde::howto::r_collect_bundle_member_candidates "${shortcut_role}" "${shortcut_topic}" 'index'
+      count=$?
+      candidates="${RVAL}"
+      if [ ${count} -gt 0 ]
       then
+         RVAL="$(printf '%s\n' "${candidates}" | tr '\n' ':')"
+         RVAL="${RVAL%:}"
          return 0
       fi
    fi
@@ -1295,6 +2528,7 @@ sde::howto::show_keyword_matches()
    local preferred_role="${3:-}"
    local found='NO'
    local howto
+   local howto_id
    local keyword
    local all_match
    local matches=""
@@ -1302,11 +2536,15 @@ sde::howto::show_keyword_matches()
 
    .foreachpath howto in ${howtos}
    .do
+      sde::howto::r_howto_meta_load "${howto}" || :
+      sde::howto::r_howto_id "${howto}"
+      howto_id="${RVAL}"
+
       all_match='YES'
 
       .foreachitem keyword in ${keywords}
       .do
-         if ! sde::howto::r_matches_keyword "${howto}" "${keyword}"
+         if ! sde::howto::_matches_loaded_keyword "${howto_id}" "${keyword}"
          then
             all_match='NO'
             .break
@@ -1388,15 +2626,34 @@ sde::howto::r_dependency_reponame_from_howto_path()
 
 sde::howto::r_howto_source_key()
 {
+   local brain_root
    local filepath="$1"
    local subdir_path
+   local rest
+
+   sde::howto::r_brain_cache_root
+   brain_root="${RVAL}"
 
    case "${filepath}" in
+      "${brain_root}/"*/howto/*)
+         rest="${filepath#${brain_root}/}"
+         RVAL="brain:${rest%%/*}"
+         return 0
+      ;;
+
       "${HOME}/.mulle/etc/howto/"*|"${HOME}/.mulle/share/sde/howto/"*)
          RVAL="user"
       ;;
       .mulle/etc/howto/*|.mulle/share/sde/howto/*|asset/howto/*)
          RVAL="project"
+      ;;
+      .mulle/var/howto/brains/*/howto/*)
+         rest="${filepath#.mulle/var/howto/brains/}"
+         RVAL="brain:${rest%%/*}"
+      ;;
+      */.mulle/var/howto/brains/*/howto/*)
+         rest="${filepath#*/.mulle/var/howto/brains/}"
+         RVAL="brain:${rest%%/*}"
       ;;
       /*)
          if sde::howto::r_dependency_reponame_from_howto_path "${filepath}"
@@ -1426,6 +2683,7 @@ sde::howto::r_howto_display_name()
    local role
    local topic
    local member
+   local brain
    local subdir_path
 
    relpath="${filepath##*howto/}"
@@ -1439,17 +2697,17 @@ sde::howto::r_howto_display_name()
          member="${member%.md}"
          if [ "${member}" = 'index' ]
          then
-            name="${topic}/${role}"
+            name="${role}/${topic}"
          else
-            name="${topic}/${role}/${member}"
+            name="${role}/${topic}/${member}"
          fi
       ;;
 
       */*.md)
          role="${relpath%%/*}"
-         name="${relpath#*/}"
-         name="${name%.md}"
-         name="${name}/${role}"
+         topic="${relpath#*/}"
+         topic="${topic%.md}"
+         name="${role}/${topic}"
       ;;
 
       *.md)
@@ -1463,15 +2721,21 @@ sde::howto::r_howto_display_name()
       ;;
    esac
 
-   case "${filepath}" in
-      /*)
-      ;;
-      */.mulle/*/howto/*)
-         subdir_path="${filepath%%/.mulle/*}"
-         r_basename "${subdir_path}"
-         name="${RVAL}/${name}"
-      ;;
-   esac
+   if sde::howto::r_brain_for_howto_path "${filepath}"
+   then
+      brain="${RVAL}"
+      name="${brain}/${name}"
+   else
+      case "${filepath}" in
+         /*)
+         ;;
+         */.mulle/*/howto/*)
+            subdir_path="${filepath%%/.mulle/*}"
+            r_basename "${subdir_path}"
+            name="${RVAL}/${name}"
+         ;;
+      esac
+   fi
 
    RVAL="${name}"
 }
@@ -1484,6 +2748,7 @@ sde::howto::r_howto_topic_display_name()
    local name
    local role
    local topic
+   local brain
    local subdir_path
 
    relpath="${filepath##*howto/}"
@@ -1493,14 +2758,14 @@ sde::howto::r_howto_topic_display_name()
          role="${relpath%%/*}"
          relpath="${relpath#*/}"
          topic="${relpath%%/*}"
-         name="${topic}/${role}"
+         name="${role}/${topic}"
       ;;
 
       */*.md)
          role="${relpath%%/*}"
-         name="${relpath#*/}"
-         name="${name%.md}"
-         name="${name}/${role}"
+         topic="${relpath#*/}"
+         topic="${topic%.md}"
+         name="${role}/${topic}"
       ;;
 
       *.md)
@@ -1514,15 +2779,21 @@ sde::howto::r_howto_topic_display_name()
       ;;
    esac
 
-   case "${filepath}" in
-      /*)
-      ;;
-      */.mulle/*/howto/*)
-         subdir_path="${filepath%%/.mulle/*}"
-         r_basename "${subdir_path}"
-         name="${RVAL}/${name}"
-      ;;
-   esac
+   if sde::howto::r_brain_for_howto_path "${filepath}"
+   then
+      brain="${RVAL}"
+      name="${brain}/${name}"
+   else
+      case "${filepath}" in
+         /*)
+         ;;
+         */.mulle/*/howto/*)
+            subdir_path="${filepath%%/.mulle/*}"
+            r_basename "${subdir_path}"
+            name="${RVAL}/${name}"
+         ;;
+      esac
+   fi
 
    RVAL="${name}"
 }
@@ -1530,9 +2801,20 @@ sde::howto::r_howto_topic_display_name()
 
 sde::howto::r_howto_display_label()
 {
+   local brain_root
    local howto="$1"
+   local rest
+
+   sde::howto::r_brain_cache_root
+   brain_root="${RVAL}"
 
    case "${howto}" in
+      "${brain_root}/"*/howto/*)
+         rest="${howto#${brain_root}/}"
+         RVAL="(source:${rest%%/*})"
+         return 0
+      ;;
+
       "${HOME}/.mulle/etc/howto/"*|"${HOME}/.mulle/share/sde/howto/"*)
          RVAL="(user)"
       ;;
@@ -1541,6 +2823,14 @@ sde::howto::r_howto_display_label()
       ;;
       .mulle/share/sde/howto/*)
          RVAL=""
+      ;;
+      .mulle/var/howto/brains/*/howto/*)
+         rest="${howto#.mulle/var/howto/brains/}"
+         RVAL="(source:${rest%%/*})"
+      ;;
+      */.mulle/var/howto/brains/*/howto/*)
+         rest="${howto#*/.mulle/var/howto/brains/}"
+         RVAL="(source:${rest%%/*})"
       ;;
       asset/howto/*)
          RVAL="(local)"
@@ -1565,25 +2855,41 @@ sde::howto::r_howto_display_label()
 # count numbers reflect position in the full sorted list; only items matching
 # keyword are printed (so numbers may not be contiguous when filtering).
 #
+# Fields after the name are summary, [keywords], scope label and the
+# frontmatter "updated" date. Empty fields are omitted, so files without
+# frontmatter render exactly as before.
+#
 sde::howto::_display_sorted_list()
 {
    local howtos="$1"
    local keyword="$2"
    local show_keywords="$3"
+   local show_summary="${4:-YES}"
+   local json="${5:-NO}"
 
    local count=0
    local howto
+   local howto_id
    local name
    local display_name
    local label
    local keywords_str
-   local subdir_path
+   local summary
+   local updated
+   local entry
+   local json_keywords
+   local json_entry
+   local json_entries=""
 
    .foreachpath howto in ${howtos}
    .do
       count=$((count + 1))
 
-      if sde::howto::r_matches_keyword "${howto}" "${keyword}"
+      sde::howto::r_howto_meta_load "${howto}" || :
+      sde::howto::r_howto_id "${howto}"
+      howto_id="${RVAL}"
+
+      if [ -z "${keyword}" ] || sde::howto::_matches_loaded_keyword "${howto_id}" "${keyword}"
       then
          sde::howto::r_howto_display_name "${howto}"
          name="${RVAL}"
@@ -1591,36 +2897,129 @@ sde::howto::_display_sorted_list()
          sde::howto::r_howto_display_label "${howto}"
          label="${RVAL}"
 
+         keywords_str=""
          if [ "${show_keywords}" = 'YES' ]
          then
-            sde::howto::r_extract_keywords "${howto}"
-            keywords_str="${RVAL}"
-            if [ ! -z "${keywords_str}" ]
+            keywords_str="${HOWTO_META_KEYWORDS_DISPLAY}"
+         fi
+
+         summary=""
+         if [ "${show_summary}" = 'YES' ]
+         then
+            sde::howto::r_truncate_summary "${HOWTO_META_SUMMARY}" 60
+            summary="${RVAL}"
+         fi
+
+         updated="${HOWTO_META_UPDATED}"
+         if [ -z "${updated}" ]
+         then
+            updated="${HOWTO_META_DATE}"
+         fi
+
+         if [ "${json}" = 'YES' ]
+         then
+            sde::howto::r_json_keyword_array "${keywords_str}"
+            json_keywords="${RVAL}"
+
+            sde::howto::r_json_escape "${display_name}"
+            json_entry="{\"number\":${count},\"name\":\"${RVAL}\""
+
+            sde::howto::r_json_escape "${summary}"
+            json_entry="${json_entry},\"summary\":\"${RVAL}\""
+            json_entry="${json_entry},\"keywords\":[${json_keywords}]"
+
+            sde::howto::r_json_escape "${updated}"
+            json_entry="${json_entry},\"updated\":\"${RVAL}\""
+
+            sde::howto::r_json_escape "${label}"
+            json_entry="${json_entry},\"label\":\"${RVAL}\"}"
+
+            if [ -z "${json_entries}" ]
             then
-               if [ ! -z "${label}" ]
-               then
-                  printf "%2d. %-30s [%s] %s\n" "${count}" "${display_name}" "${keywords_str}" "${label}"
-               else
-                  printf "%2d. %-30s [%s]\n" "${count}" "${display_name}" "${keywords_str}"
-               fi
+               json_entries="${json_entry}"
             else
-               if [ ! -z "${label}" ]
-               then
-                  printf "%2d. %-30s %s\n" "${count}" "${display_name}" "${label}"
-               else
-                  printf "%2d. %s\n" "${count}" "${display_name}"
-               fi
+               json_entries="${json_entries},
+${json_entry}"
             fi
          else
+            entry="$(printf "%2d. %-30s" "${count}" "${display_name}")"
+            if [ ! -z "${summary}" ]
+            then
+               entry="${entry}  ${summary}"
+            fi
+            if [ ! -z "${keywords_str}" ]
+            then
+               entry="${entry}  [${keywords_str}]"
+            fi
             if [ ! -z "${label}" ]
             then
-               printf "%2d. %-30s %s\n" "${count}" "${display_name}" "${label}"
-            else
-               printf "%2d. %s\n" "${count}" "${display_name}"
+               entry="${entry}  ${label}"
             fi
+            if [ ! -z "${updated}" ]
+            then
+               entry="${entry}  @${updated}"
+            fi
+            printf "%s\n" "${entry}"
          fi
       fi
    .done
+
+   if [ "${json}" = 'YES' ]
+   then
+      if [ -z "${json_entries}" ]
+      then
+         printf "[]\n"
+      else
+         printf "[\n%s\n]\n" "${json_entries}"
+      fi
+   fi
+}
+
+
+#
+# BRAIN.md and TOC.md at a howto root are derived metadata, not notes.
+#
+sde::howto::r_howto_is_reserved_file()
+{
+   local filepath="$1"
+
+   r_basename "${filepath}"
+   case "${RVAL}" in
+      BRAIN.md|TOC.md|brain.md|toc.md)
+         return 0
+      ;;
+   esac
+   return 1
+}
+
+
+#
+# Add a flat howto file to a basename deduplication list. Returns 0 and the
+# updated list in RVAL, if the basename is new. Returns 1 if it was seen.
+#
+sde::howto::_append_flat_howto()
+{
+   local howto="$1"
+   local seen="$2"
+   local basename
+
+   if sde::howto::r_howto_is_reserved_file "${howto}"
+   then
+      RVAL="${seen}"
+      return 1
+   fi
+
+   r_basename "${howto}"
+   r_extensionless_basename "${RVAL}"
+   basename="${RVAL}"
+
+   if find_line "${seen}" "${basename}"
+   then
+      RVAL="${seen}"
+      return 1
+   fi
+
+   r_add_line "${seen}" "${basename}"
 }
 
 
@@ -1635,378 +3034,53 @@ sde::howto::r_collect_howtos()
 {
    log_entry "sde::howto::r_collect_howtos" "$@"
 
-   local keyword="$1"
-   local display="${2:-NO}"
-   local show_keywords="${3:-NO}"
-   local filter_toplevel="${4:-NO}"
-   
-   # If in test directory, inherit from parent project (subshell is OK here, no crafting)
-   if sde::is_test_directory "${PWD}"
-   then
-      log_debug "In test directory, moving to parent for howtos"
-      local parent_dir
-      r_dirname "${PWD}"
-      parent_dir="${RVAL}"
-      
-      (cd "${parent_dir}" 2>/dev/null && sde::howto::r_collect_howtos "$@")
-      return $?
-   fi
-   
-   log_debug "keyword: '${keyword}'"
-   log_debug "display: '${display}'"
-   log_debug "show_keywords: '${show_keywords}'"
-   log_debug "filter_toplevel: '${filter_toplevel}'"
-   
-   local howtos
-   local howto
+   local basename
    local count=0
-   local name
-   local use_etc='NO'
-   local global_use_etc='NO'
-   local reponame
+   local display="${2:-NO}"
+   local filter_toplevel="${4:-NO}"
+   local howto
+   local howtos=""
+   local keyword="$1"
+   local root
+   local roots
+   local seen_basenames=""
+   local show_keywords="${3:-NO}"
+   local sorted_howtos
+
+   # The test directory inherits store roots anyway. There is no project
+   # howto tree to inherit from anymore.
+   sde::howto::r_collect_howto_roots
+   roots="${RVAL}"
 
    shell_enable_nullglob
-   
-   # Collect from global ~/.mulle/etc/howto (global user overrides)
-   log_debug "Checking ~/.mulle/etc/howto"
-   if [ -d "${HOME}/.mulle/etc/howto" ]
-   then
-      global_use_etc='YES'
-      log_debug "Found ~/.mulle/etc/howto"
-      for howto in "${HOME}"/.mulle/etc/howto/*.md
-      do
-         log_debug "Checking file: ${howto}"
-         if [ -f "${howto}" ]
-         then
-            count=$((count + 1))
-            log_debug "File exists, count=${count}"
+   .foreachpath root in ${roots}
+   .do
+      [ -d "${root}" ] || .continue
 
-            r_colon_concat "${howtos}" "${howto}"
-            howtos="${RVAL}"
+      for howto in "${root}"/*.md
+      do
+         [ -f "${howto}" ] || continue
+
+         if sde::howto::r_howto_is_reserved_file "${howto}"
+         then
+            continue
          fi
-      done
-   else
-      log_debug "~/.mulle/etc/howto does not exist"
-   fi
-   
-   # Collect from global ~/.mulle/share/sde/howto (global installed)
-   log_debug "global_use_etc=${global_use_etc}"
-   log_debug "Checking ~/.mulle/share/sde/howto"
-   if [ "${global_use_etc}" = 'NO' ] && [ -d "${HOME}/.mulle/share/sde/howto" ]
-   then
-      log_debug "Found ~/.mulle/share/sde/howto"
-      for howto in "${HOME}"/.mulle/share/sde/howto/*.md
-      do
-         log_debug "Checking file: ${howto}"
-         if [ -f "${howto}" ]
+
+         if sde::howto::_append_flat_howto "${howto}" "${seen_basenames}"
          then
-            count=$((count + 1))
-            log_debug "File exists, count=${count}"
-
-            r_colon_concat "${howtos}" "${howto}"
-            howtos="${RVAL}"
-         fi
-      done
-   else
-      log_debug "~/.mulle/share/sde/howto does not exist or global_use_etc='YES'"
-   fi
-   
-   # Collect from .mulle/etc/howto (local overrides)
-   log_debug "Checking .mulle/etc/howto"
-   if [ -d ".mulle/etc/howto" ]
-   then
-      use_etc='YES'
-      log_debug "Found .mulle/etc/howto, using etc instead of share"
-      for howto in .mulle/etc/howto/*.md
-      do
-         log_debug "Checking file: ${howto}"
-         if [ -f "${howto}" ]
-         then
-            count=$((count + 1))
-            log_debug "File exists, count=${count}"
-
-            r_colon_concat "${howtos}" "${howto}"
-            howtos="${RVAL}"
-         fi
-      done
-   else
-      log_debug ".mulle/etc/howto does not exist"
-   fi
-   
-   # Collect from .mulle/share/sde/howto (installed by extensions)
-   log_debug "use_etc=${use_etc}"
-   log_debug "Checking .mulle/share/sde/howto"
-   if [ "${use_etc}" = 'NO' ] && [ -d ".mulle/share/sde/howto" ]
-   then
-      log_debug "Found .mulle/share/sde/howto"
-      for howto in .mulle/share/sde/howto/*.md
-      do
-         log_debug "Checking file: ${howto}"
-         if [ -f "${howto}" ]
-         then
-            count=$((count + 1))
-            log_debug "File exists, count=${count}"
-
-            r_colon_concat "${howtos}" "${howto}"
-            howtos="${RVAL}"
-         fi
-      done
-   else
-      log_debug ".mulle/share/sde/howto does not exist or use_etc='YES'"
-   fi
-   
-   # Collect from asset/howto/ (local project)
-   log_debug "Checking asset/howto"
-
-   local seen_basenames=""
-
-   if [ -d "asset/howto" ]
-   then
-      log_debug "Found asset/howto"
-
-      for howto in asset/howto/*.md
-      do
-         log_debug "Checking file: ${howto}"
-         if [ -f "${howto}" ]
-         then
-            # Track basename for deduplication
-            r_basename "${howto}"
-            r_extensionless_basename "${RVAL}"
-            name="${RVAL}"
-            r_add_line "${seen_basenames}" "${name}"
             seen_basenames="${RVAL}"
-
             count=$((count + 1))
-            log_debug "File exists, count=${count}"
 
             r_colon_concat "${howtos}" "${howto}"
             howtos="${RVAL}"
          fi
       done
-   else
-      log_debug "asset/howto does not exist"
-   fi
-
-   # Build seen_basenames from all collected howtos so far
-   local basename
-
-   .foreachpath howto in ${howtos}
-   .do
-      r_basename "${howto}"
-      r_extensionless_basename "${RVAL}"
-      basename="${RVAL}"
-
-      if ! find_line "${seen_basenames}" "${basename}"
-      then
-         r_add_line "${seen_basenames}" "${basename}"
-         seen_basenames="${RVAL}"
-      fi
    .done
-
-   # Collect from subdirectories (demo, test, and MULLE_SDE_TEST_PATH)
-   log_debug "Checking subdirectories for howtos"
-
-   local subdirs="demo:test"
-
-   if [ ! -z "${MULLE_SDE_TEST_PATH}" ]
-   then
-      r_colon_concat "${subdirs}" "${MULLE_SDE_TEST_PATH}"
-      subdirs="${RVAL}"
-   fi
-
-   local subdir
-   .foreachpath subdir in ${subdirs}
-   .do
-      log_debug "Checking subdir: ${subdir}"
-      if [ -d "${subdir}" ]
-      then
-         log_debug "Found ${subdir}"
-         # Check each directory separately to avoid zsh glob errors
-         if [ -d "${subdir}/.mulle/share/sde/howto" ]
-         then
-            for howto in "${subdir}"/.mulle/share/sde/howto/*.md
-            do
-               log_debug "Checking file: ${howto}"
-               if [ -f "${howto}" ]
-               then
-                  r_basename "${howto}"
-                  r_extensionless_basename "${RVAL}"
-                  basename="${RVAL}"
-
-                  # Skip if we already have this basename
-                  if ! find_line "${seen_basenames}" "${basename}"
-                  then
-                     count=$((count + 1))
-                     log_debug "File exists, count=${count}"
-                     r_add_line "${seen_basenames}" "${basename}"
-                     seen_basenames="${RVAL}"
-
-                     r_colon_concat "${howtos}" "${howto}"
-                     howtos="${RVAL}"
-                  fi
-               fi
-            done
-         fi
-
-         if [ -d "${subdir}/.mulle/etc/howto" ]
-         then
-            for howto in "${subdir}"/.mulle/etc/howto/*.md
-            do
-               log_debug "Checking file: ${howto}"
-               if [ -f "${howto}" ]
-               then
-                  r_basename "${howto}"
-                  r_extensionless_basename "${RVAL}"
-                  basename="${RVAL}"
-
-                  # Skip if we already have this basename
-                  if ! find_line "${seen_basenames}" "${basename}"
-                  then
-                     count=$((count + 1))
-                     log_debug "File exists, count=${count}"
-                     r_add_line "${seen_basenames}" "${basename}"
-                     seen_basenames="${RVAL}"
-
-                     r_colon_concat "${howtos}" "${howto}"
-                     howtos="${RVAL}"
-                  fi
-               fi
-            done
-         fi
-      fi
-   .done
-
-   
-   # Collect from dependencies
-   log_debug "Getting dependency-dir"
-   local dependency_dir
-   
-   dependency_dir="$(rexekutor mulle-sde ${MULLE_TECHNICAL_FLAGS} dependency-dir 2>/dev/null)" || true
-   
-   log_debug "dependency_dir='${dependency_dir}'"
-   
-   # Get top-level dependencies if filtering
-   local toplevel_deps
-   if [ "${filter_toplevel}" = 'YES' ]
-   then
-      toplevel_deps="$(mulle-sourcetree -s list 2>/dev/null | tail -n +3)" || toplevel_deps=""
-      log_debug "toplevel_deps='${toplevel_deps}'"
-   fi
-
-   if [ ! -z "${dependency_dir}" ] && [ -d "${dependency_dir}" ]
-   then
-      log_debug "Searching dependencies in ${dependency_dir}"
-
-      local platforms
-      local searchpath=':Release:Debug:RelDebug'
-      local repo
-      local search_dir
-      
-      # Check if we have platform-specific directories
-      platforms="$(rexekutor mulle-sde environment get MULLE_SOURCETREE_PLATFORMS 2>/dev/null)" || true
-
-      log_debug "platforms='${platforms}'"
-      log_debug "searchpath='${searchpath}'"
-
-      # Build list of platform directories to check (platform subdirs + root)
-      local platform_dirs=":"  # Always check root (no platform subdir)
-
-      if [ ! -z "${platforms}" ]
-      then
-         local platform
-         for platform in ${platforms}
-         do
-            # Only add platform dir if it actually exists
-            if [ -d "${dependency_dir}/${platform}" ]
-            then
-               r_colon_concat "${platform_dirs}" "${platform}"
-               platform_dirs="${RVAL}"
-               log_debug "Found platform directory: ${platform}"
-            fi
-         done
-      fi
-
-      log_debug "platform_dirs='${platform_dirs}'"
-
-      .foreachpath platform_dir in ${platform_dirs}
-      .do
-         .foreachpath subdir in ${searchpath}
-         .do
-            if [ -z "${platform_dir}" ]
-            then
-               search_dir="${dependency_dir}/${subdir}/share"
-            else
-               search_dir="${dependency_dir}/${platform_dir}/${subdir}/share"
-            fi
-
-            log_debug "Checking ${search_dir}"
-            if [ -d "${search_dir}" ]
-            then
-               shell_enable_nullglob
-               for repo in "${search_dir}"/*
-               do
-                  [ -e "${repo}" ] || continue
-                  log_debug "Checking repo: ${repo}"
-                  if [ -d "${repo}/howto" ]
-                  then
-                     r_basename "${repo}"
-                     reponame="${RVAL}"
-
-                     # Filter by top-level if needed
-                     if [ "${filter_toplevel}" = 'YES' ]
-                     then
-                        if ! echo "${toplevel_deps}" | grep -q "^${reponame}$"
-                        then
-                           log_debug "Skipping non-toplevel dependency: ${reponame}"
-                           continue
-                        fi
-                     fi
-
-                     log_debug "Found ${repo}/howto"
-                     for howto in "${repo}/howto"/*.md
-                     do
-                        log_debug "Checking file: ${howto}"
-                        if [ -f "${howto}" ]
-                        then
-                           r_basename "${howto}"
-                           r_extensionless_basename "${RVAL}"
-                           name="${RVAL}"
-
-                           if ! find_line "${seen_basenames}" "${name}:${reponame}"
-                           then
-                              count=$((count + 1))
-                              log_debug "File exists, count=${count}"
-
-                              r_add_line "${seen_basenames}" "${name}:${reponame}"
-                              seen_basenames="${RVAL}"
-
-                              r_colon_concat "${howtos}" "${howto}"
-                              howtos="${RVAL}"
-                           fi
-                        fi
-                     done
-                  fi
-               done
-               .break
-            fi
-         .done
-      .done
-   else
-      log_debug "No dependency_dir or doesn't exist"
-   fi
-
    shell_disable_nullglob
 
-   log_debug "Total count: ${count}"
-   log_debug "Collected howtos: ${howtos}"
-
-   # Sort howtos for consistent ordering
-   local sorted_howtos
    if [ ! -z "${howtos}" ]
    then
-      # Convert colon-separated to newline-separated, sort, then back to colon-separated
       sorted_howtos="$(echo "${howtos}" | tr ':' '\n' | sort | tr '\n' ':')"
-      # Remove trailing colon
       sorted_howtos="${sorted_howtos%:}"
    fi
 
@@ -2017,60 +3091,16 @@ sde::howto::r_collect_howtos()
       sde::howto::_display_sorted_list "${sorted_howtos}" "${keyword}" "${show_keywords}"
    fi
 
-    return ${count}
+   return ${count}
 }
-
-
 sde::howto::r_collect_bundle_entries_filtered()
 {
    log_entry "sde::howto::r_collect_bundle_entries_filtered" "$@"
 
-   local filter_toplevel="${1:-NO}"
-   local entries
-   local filtered=""
-   local line
-   local filepath
-   local repo
-   local toplevel_deps=""
-
-   if [ "${filter_toplevel}" = 'YES' ]
-   then
-      toplevel_deps="$(mulle-sourcetree -s list 2>/dev/null | tail -n +3)" || toplevel_deps=""
-   fi
-
+   # Everything is in the global store now. There is no dependency layer
+   # to filter here.
    sde::howto::r_collect_bundle_entries
-   entries="${RVAL}"
-
-   while IFS= read -r line
-   do
-      [ -z "${line}" ] && continue
-
-      if [ "${filter_toplevel}" = 'YES' ]
-      then
-         filepath="${line##*;}"
-         case "${filepath}" in
-            /*)
-               if sde::howto::r_dependency_reponame_from_howto_path "${filepath}"
-               then
-                  repo="${RVAL}"
-                  if ! printf "%s\n" "${toplevel_deps}" | grep -F -x -q "${repo}"
-                  then
-                     continue
-                  fi
-               fi
-            ;;
-         esac
-      fi
-
-      r_add_line "${filtered}" "${line}"
-      filtered="${RVAL}"
-   done <<EOF
-${entries}
-EOF
-
-   RVAL="${filtered}"
 }
-
 
 sde::howto::r_collect_bundle_topic_howtos()
 {
@@ -2142,7 +3172,12 @@ EOF
          r_add_line "${map}" "${source_key};${role};${topic};${member};${filepath}"
          map="${RVAL}"
       else
-         if [ "${existing_member}" != 'index' ] && [ "${member}" = 'index' ]
+         # A role-level file (<topic>.md) beats a member of a directory bundle
+         # of the same name, but only within the same source. A lower
+         # precedence source must never replace a higher one.
+         if [ "${existing_source_key}" = "${source_key}" ] &&
+            [ "${existing_member}" != 'index' ] &&
+            [ "${member}" = 'index' ]
          then
             tmp=""
             while IFS= read -r line
@@ -2316,6 +3351,8 @@ sde::howto::list()
 
    local keyword
    local show_keywords='YES'
+   local show_summary='YES'
+   local output_json='NO'
    local OPTION_ALL
    local vibecoding
 
@@ -2348,6 +3385,14 @@ sde::howto::list()
 
          --no-keywords)
             show_keywords='NO'
+         ;;
+
+         --no-summary)
+            show_summary='NO'
+         ;;
+
+         --json)
+            output_json='YES'
          ;;
          
          -*)
@@ -2401,7 +3446,7 @@ sde::howto::list()
        fi
     fi
 
-    sde::howto::_display_sorted_list "${howtos}" "${keyword}" "${show_keywords}"
+    sde::howto::_display_sorted_list "${howtos}" "${keyword}" "${show_keywords}" "${show_summary}" "${output_json}"
 
     local displayed_count="${count}"
     if [ ! -z "${keyword}" ]
@@ -2482,15 +3527,12 @@ sde::howto::keywords()
    
    .foreachpath howto in ${howtos}
    .do
-      # Look for keywords comment line: <!-- keywords: word1 word2 word3 -->
-      keywords_line="$(grep -i '^<!--[[:space:]]*[Kk]eywords:' "${howto}" 2>/dev/null | head -n 1)"
+      # Use the shared parser, so frontmatter keywords are found too
+      sde::howto::r_extract_keywords "${howto}"
+      keywords_line="${RVAL}"
       
       if [ ! -z "${keywords_line}" ]
       then
-         # Extract keywords between "keywords:" and "-->"
-         # Remove <!-- and --> using case-insensitive pattern
-         keywords_line="${keywords_line#*eywords:}"
-         keywords_line="${keywords_line%-->*}"
          
          # Trim whitespace and add to collection
          keywords_line="$(echo "${keywords_line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -2509,9 +3551,14 @@ sde::howto::keywords()
       return 0
    fi
    
-   # Split by spaces and commas, sort unique
-   echo "${all_keywords}" | tr ' ,' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | sort -u
-   
+   # Split by spaces and commas, canonicalize, sort unique
+   echo "${all_keywords}" | tr ' ,' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | \
+      while IFS= read -r token
+      do
+         sde::howto::r_canonical_keyword "${token}"
+         printf '%s\n' "${RVAL}"
+      done | LC_ALL=C sort -u
+
    return 0
 }
 
@@ -2595,6 +3642,215 @@ sde::howto::grep()
       return 1
    fi
    
+   return 0
+}
+
+
+sde::howto::ask()
+{
+   log_entry "sde::howto::ask" "$@"
+
+   local ai
+   local howto
+   local howtos
+   local model
+   local prompt
+   local prompt_dir
+   local provider
+   local question
+   local rc
+   local url
+
+   provider="${MULLE_SDE_HOWTO_AI_PROVIDER:-openrouter}"
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::ask_usage
+         ;;
+
+         -p|--provider)
+            [ $# -ge 2 ] || sde::howto::ask_usage "Missing value for $1"
+            provider="$2"
+            shift
+         ;;
+
+         --local)
+            provider='local'
+         ;;
+
+         -m|--model)
+            [ $# -ge 2 ] || sde::howto::ask_usage "Missing value for $1"
+            model="$2"
+            shift
+         ;;
+
+         -u|--url)
+            [ $# -ge 2 ] || sde::howto::ask_usage "Missing value for $1"
+            url="$2"
+            shift
+         ;;
+
+         --)
+            shift
+            break
+         ;;
+
+         -*)
+            sde::howto::ask_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+      shift
+   done
+
+   question="$*"
+   if [ -z "${question}" -a ! -t 0 ]
+   then
+      question="`cat`"
+   fi
+   [ -z "${question}" ] && sde::howto::ask_usage "Missing question"
+
+   case "${provider}" in
+      ''|openrouter)
+         provider='openrouter'
+         model="${model:-${MULLE_AI_MODEL:-openrouter/auto}}"
+      ;;
+
+      local|ollama)
+         provider='local'
+         model="${model:-${MULLE_AI_MODEL:-${OLLAMA_MODEL:-}}}"
+         if [ -z "${model}" ]
+         then
+            sde::howto::ask_usage "Provider \"local\" needs --model or MULLE_AI_MODEL/OLLAMA_MODEL"
+         fi
+      ;;
+
+      opencode|github-copilot|kiro-cli)
+         sde::howto::ask_usage "Provider \"${provider}\" runs an agentic CLI, use openrouter or local"
+      ;;
+
+      *)
+         sde::howto::ask_usage "Unknown provider \"${provider}\""
+      ;;
+   esac
+
+   ai="${MULLE_SDE_HOWTO_AI:-mulle-ai}"
+   if ! command -v "${ai}" >/dev/null 2>&1
+   then
+      fail "mulle-ai executable \"${ai}\" not found.
+Install mulle-ai or set MULLE_SDE_HOWTO_AI."
+   fi
+
+   sde::howto::r_collect_search_howtos 'NO'
+   howtos="${RVAL}"
+
+   r_make_tmp_directory || return 1
+   prompt_dir="${RVAL}"
+
+   set -- --provider "${provider}" --no-src --search-path "${prompt_dir}"
+   if [ ! -z "${model}" ]
+   then
+      set -- "$@" --model "${model}"
+   fi
+   if [ ! -z "${url}" ]
+   then
+      set -- "$@" --url "${url}"
+   fi
+
+   .foreachpath howto in ${howtos}
+   .do
+      [ -f "${howto}" ] || .continue
+      set -- "$@" --attach "${howto}"
+   .done
+
+   set -- "$@" -
+
+   prompt="Answer the question below using only the attached mulle-sde howto documentation.
+Do not run commands, do not use tools, and do not modify files.
+If the howto documentation does not answer the question, say so and name the closest topic.
+
+Question: ${question}"
+
+   rc=0
+   printf '%s\n' "${prompt}" | exekutor "${ai}" "$@" || rc=$?
+   rmdir_safer "${prompt_dir}"
+   return ${rc}
+}
+
+sde::howto::search()
+{
+   log_entry "sde::howto::search" "$@"
+
+   local howtos
+   local howto
+   local id
+   local query
+   local results=""
+   local summary
+   local us
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::search_usage
+         ;;
+
+         -*)
+            sde::howto::search_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+      shift
+   done
+
+   [ $# -eq 0 ] && sde::howto::search_usage "Missing query"
+
+   query="$*"
+
+   sde::howto::r_collect_search_howtos 'NO'
+   howtos="${RVAL}"
+
+   [ -z "${howtos}" ] && return 0
+
+   us="$(printf '\037')"
+
+   .foreachpath howto in ${howtos}
+   .do
+      if ! sde::howto::r_matches_keywords "${howto}" "${query}"
+      then
+         .continue
+      fi
+
+      sde::howto::r_howto_id "${howto}"
+      id="${RVAL}"
+      summary="${HOWTO_META_SUMMARY}"
+
+      r_add_line "${results}" "${id}${us}${summary}"
+      results="${RVAL}"
+   .done
+
+   if [ -z "${results}" ]
+   then
+      log_info "No howto matching all query tokens '${query}' found"
+      return 1
+   fi
+
+   printf "%-48s %s\n" "SOURCE/ID" "SUMMARY"
+   printf "%s\n" "${results}" | LC_ALL=C sort | \
+      while IFS="${us}" read -r id summary
+      do
+         printf "%-48s %s\n" "${id}" "${summary}"
+      done
+
    return 0
 }
 
@@ -2773,6 +4029,8 @@ sde::howto::show()
    local OPTION_ROLE
    local OPTION_TOPIC
    local OPTION_FILE
+   local OPTION_BRAIN
+   local OPTION_MODE='body'
    local option_name
    local role
    local topic
@@ -2788,6 +4046,12 @@ sde::howto::show()
       case "$1" in
          -h*|--help|help)
             sde::howto::show_usage
+         ;;
+
+         --brain)
+            shift
+            [ $# -eq 0 ] && sde::howto::show_usage "Missing value for --brain"
+            OPTION_BRAIN="$1"
          ;;
 
          --keyword)
@@ -2816,6 +4080,18 @@ sde::howto::show()
             OPTION_FILE="$1"
          ;;
 
+         --summary)
+            OPTION_MODE='summary'
+         ;;
+
+         --meta)
+            OPTION_MODE='meta'
+         ;;
+
+         --raw)
+            OPTION_MODE='raw'
+         ;;
+
          -*)
             sde::howto::show_usage "Unknown option \"$1\""
          ;;
@@ -2827,6 +4103,8 @@ sde::howto::show()
 
       shift
    done
+
+   HOWTO_EMIT_MODE="${OPTION_MODE}"
 
    local identifier="$1"
    local using_selector='NO'
@@ -2873,7 +4151,7 @@ sde::howto::show()
          while IFS= read -r a_topic
          do
             [ -z "${a_topic}" ] && continue
-            sde::howto::r_collect_bundle_member_map "${role}" "${a_topic}"
+            sde::howto::r_collect_bundle_member_map "${role}" "${a_topic}" "${OPTION_BRAIN}"
             map="${RVAL}"
             [ -z "${map}" ] && continue
             sde::howto::_emit_bundle_map "${map}"
@@ -2885,34 +4163,40 @@ sde::howto::show()
 
       if [ ! -z "${role}" ]
       then
-         if sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}"
-         then
-            bundle_path="${RVAL}"
-            sde::howto::emit_howto_file "${bundle_path}"
-            return 0
-         fi
+         sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}" "${OPTION_BRAIN}"
+         case $? in
+            0)
+               bundle_path="${RVAL}"
+               sde::howto::emit_howto_file "${bundle_path}"
+               return 0
+            ;;
+
+            2)
+               sde::howto::emit_resolve_candidates
+               return 1
+            ;;
+
+            *)
+               fail "No howto named '${role}/${topic}' found"
+            ;;
+         esac
       else
          [ ! -z "${OPTION_FILE}" ] && sde::howto::show_usage "Missing role"
-         if sde::howto::r_resolve_bundle_member 'coder' "${topic}" 'index'
-         then
-           bundle_path="${RVAL}"
-           sde::howto::emit_howto_file "${bundle_path}"
-           return 0
-         fi
-         if sde::howto::r_resolve_bundle_shortcut "${topic}"
-         then
-            shortcut_role="${RVAL%%;*}"
-            shortcut_topic="${RVAL#*;}"
 
-            sde::howto::r_collect_bundle_member_map "${shortcut_role}" "${shortcut_topic}"
-            shortcut_map="${RVAL}"
-
-            if [ ! -z "${shortcut_map}" ]
-            then
-               sde::howto::_emit_bundle_map "${shortcut_map}"
+         sde::howto::r_resolve_identifier "${topic}" "${OPTION_BRAIN}"
+         case $? in
+            0)
+               bundle_path="${RVAL}"
+               sde::howto::emit_howto_file "${bundle_path}"
                return 0
-            fi
-         fi
+            ;;
+
+            2)
+               sde::howto::emit_resolve_candidates
+               return 1
+            ;;
+         esac
+
          identifier="${topic}"
       fi
    elif [ -z "${OPTION_KEYWORDS}" ] && [ $# -ge 2 ]
@@ -2923,37 +4207,36 @@ sde::howto::show()
 
       [ $# -gt 3 ] && sde::howto::show_usage "Too many arguments"
 
-      if sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}"
-      then
-         bundle_path="${RVAL}"
-         sde::howto::emit_howto_file "${bundle_path}"
-         return 0
-      fi
+      sde::howto::r_resolve_bundle_member "${role}" "${topic}" "${member}" "${OPTION_BRAIN}"
+      case $? in
+         0)
+            bundle_path="${RVAL}"
+            sde::howto::emit_howto_file "${bundle_path}"
+            return 0
+         ;;
+
+         2)
+            sde::howto::emit_resolve_candidates
+            return 1
+         ;;
+      esac
    fi
 
    if [ -z "${OPTION_KEYWORDS}" ] && [ $# -eq 1 ]
    then
-     if sde::howto::r_resolve_bundle_member 'coder' "${identifier}" 'index'
-     then
-        coder_bundle_path="${RVAL}"
-        sde::howto::emit_howto_file "${coder_bundle_path}"
-        return 0
-     fi
-
-     if sde::howto::r_resolve_bundle_shortcut "${identifier}"
-     then
-        shortcut_role="${RVAL%%;*}"
-        shortcut_topic="${RVAL#*;}"
-
-        sde::howto::r_collect_bundle_member_map "${shortcut_role}" "${shortcut_topic}"
-        shortcut_map="${RVAL}"
-
-        if [ ! -z "${shortcut_map}" ]
-        then
-           sde::howto::_emit_bundle_map "${shortcut_map}"
+     sde::howto::r_resolve_identifier "${identifier}" "${OPTION_BRAIN}"
+     case $? in
+        0)
+           coder_bundle_path="${RVAL}"
+           sde::howto::emit_howto_file "${coder_bundle_path}"
            return 0
-        fi
-     fi
+        ;;
+
+        2)
+           sde::howto::emit_resolve_candidates
+           return 1
+        ;;
+     esac
    fi
 
     # Collect searchable or display howtos silently
@@ -2972,7 +4255,7 @@ sde::howto::show()
       sde::howto::show_keyword_matches "${howtos}" "${OPTION_KEYWORDS}"
       return 0
    fi
-   
+
    # Normal mode: find by number or exact filename
    local found='NO'
    local index=0
@@ -2980,7 +4263,7 @@ sde::howto::show()
    local name
    local subdir_part
    local name_part
-   
+
    # Check if identifier is a number
    case "${identifier}" in
       [0-9]*)
@@ -2996,7 +4279,7 @@ sde::howto::show()
             fi
          .done
       ;;
-      
+
       *)
          # It's a filename - try exact match first, then fuzzy match
          # Check if it's in subdir/name format
@@ -3014,7 +4297,7 @@ sde::howto::show()
                    fi
                 .done
              ;;
-            
+
             *)
                 # No slash - try exact match on basename first
                 .foreachpath howto in ${howtos}
@@ -3030,7 +4313,7 @@ sde::howto::show()
                      .break
                   fi
                .done
-               
+
                # If no exact match, try fuzzy match (substring)
                 if [ "${found}" = 'NO' ]
                 then
@@ -3052,7 +4335,7 @@ sde::howto::show()
          esac
       ;;
    esac
-   
+
    if [ "${found}" = 'NO' ]
    then
       case "${identifier}" in
@@ -3077,6 +4360,2581 @@ sde::howto::show()
          ;;
       esac
    fi
+}
+
+
+#
+# Return the origin of a howto relative to its howto root in RVAL.
+# Never absolute, so exported notes stay portable.
+#
+sde::howto::r_howto_source_path()
+{
+   local filepath="$1"
+
+   case "${filepath}" in
+      *"/notes/"*)
+         RVAL="${filepath##*/notes/}"
+      ;;
+      *"/howto/"*)
+         RVAL="${filepath##*/howto/}"
+      ;;
+      *)
+         r_basename "${filepath}"
+         RVAL="${RVAL}"
+      ;;
+   esac
+}
+
+
+#
+# Return the creation date of a howto in RVAL: the frontmatter date, else the
+# first git commit of the file, else the updated date.
+#
+sde::howto::r_howto_date()
+{
+   local filepath="$1"
+   local directory
+   local filename
+   local value
+
+   sde::howto::r_howto_meta "${filepath}" "date"
+   value="${RVAL}"
+
+   if [ -z "${value}" ]
+   then
+      if command -v git >/dev/null 2>&1
+      then
+         r_dirname "${filepath}"
+         directory="${RVAL}"
+         r_basename "${filepath}"
+         filename="${RVAL}"
+
+         value="$(git -C "${directory}" log --diff-filter=A --format=%ad --date=short -- "${filename}" 2>/dev/null | tail -n 1)"
+      fi
+   fi
+
+   if [ -z "${value}" ]
+   then
+      sde::howto::r_howto_meta "${filepath}" "updated"
+      value="${RVAL}"
+   fi
+
+   RVAL="${value}"
+}
+
+
+sde::howto::r_howto_is_deprecated()
+{
+   sde::howto::r_howto_meta "$1" "status"
+   [ "${RVAL}" = 'deprecated' ]
+}
+
+
+#
+# Turn a comma-separated list of related howto IDs into wikilinks.
+#
+sde::howto::r_related_wikilinks()
+{
+   local related="$1"
+   local saved_IFS
+   local token
+   local result=""
+
+   if [ ! -z "${related}" ]
+   then
+      saved_IFS="${IFS}"
+      IFS=', '
+      for token in ${related}
+      do
+         [ -z "${token}" ] && continue
+         if [ -z "${result}" ]
+         then
+            result="[[${token}]]"
+         else
+            result="${result}, [[${token}]]"
+         fi
+      done
+      IFS="${saved_IFS}"
+   fi
+
+   RVAL="${result}"
+}
+
+
+sde::howto::_export_key()
+{
+   local key="$1"
+   local value="$2"
+
+   if [ ! -z "${value}" ]
+   then
+      printf "%s: %s\n" "${key}" "${value}"
+   fi
+}
+
+
+#
+# Emit the portable frontmatter core. keywords are exported as tags and
+# related IDs as wikilinks, the vault-only keys are added here.
+#
+sde::howto::_export_frontmatter()
+{
+   local role="$1"
+   local topic="$2"
+   local member="$3"
+   local filepath="$4"
+
+   echo "---"
+
+   sde::howto::r_howto_date "${filepath}"
+   sde::howto::_export_key "date" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "updated"
+   sde::howto::_export_key "updated" "${RVAL}"
+
+   echo "type: howto"
+
+   sde::howto::_export_key "role" "${role}"
+   sde::howto::_export_key "topic" "${topic}"
+   sde::howto::_export_key "member" "${member}"
+
+   sde::howto::r_howto_title "${filepath}"
+   sde::howto::_export_key "title" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "summary"
+   sde::howto::_export_key "summary" "${RVAL}"
+
+   sde::howto::r_extract_keywords "${filepath}"
+   sde::howto::_export_key "tags" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "status"
+   sde::howto::_export_key "status" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "confidence"
+   sde::howto::_export_key "confidence" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "related"
+   sde::howto::r_related_wikilinks "${RVAL}"
+   sde::howto::_export_key "related" "${RVAL}"
+
+   sde::howto::r_howto_meta "${filepath}" "sources"
+   sde::howto::_export_key "sources" "${RVAL}"
+
+   echo "ai-first: true"
+   echo "source: mulle-sde-howto"
+
+   sde::howto::r_howto_source_path "${filepath}"
+   sde::howto::_export_key "source-path" "${RVAL}"
+
+   echo "---"
+}
+
+
+sde::howto::_export_preamble()
+{
+   local filepath="$1"
+
+   sde::howto::r_howto_meta "${filepath}" "summary"
+
+   if [ -z "${RVAL}" ]
+   then
+      return 0
+   fi
+
+   printf "\n## For future agent\n\n%s\n\n" "${RVAL}"
+}
+
+
+sde::howto::_export_body()
+{
+   local filepath="$1"
+   local end=0
+
+   if sde::howto::r_howto_meta_end "${filepath}"
+   then
+      end="${RVAL}"
+   fi
+
+   rexekutor awk -v start="${end}" '
+      NR <= start || /^<!--/ { next }
+      !h1 && /^#[[:space:]]/ { h1 = 1; next }
+      { print }
+   ' "${filepath}"
+}
+
+
+sde::howto::_export_sources_lines()
+{
+   local sources="$1"
+   local saved_IFS
+   local token
+
+   [ -z "${sources}" ] && return 0
+
+   printf "\n## Sources\n\n"
+
+   saved_IFS="${IFS}"
+   IFS=', '
+   for token in ${sources}
+   do
+      [ -z "${token}" ] && continue
+      printf -- "- %s\n" "${token}"
+   done
+   IFS="${saved_IFS}"
+}
+
+
+sde::howto::_export_sources_section()
+{
+   local filepath="$1"
+
+   sde::howto::r_howto_meta "${filepath}" "sources"
+   sde::howto::_export_sources_lines "${RVAL}"
+}
+
+
+sde::howto::_write_obsidian_member()
+{
+   local role="$1"
+   local topic="$2"
+   local member="$3"
+   local filepath="$4"
+
+   if sde::howto::r_materialize_brain_note "${filepath}"
+   then
+      filepath="${RVAL}"
+   fi
+
+   sde::howto::_export_frontmatter "${role}" "${topic}" "${member}" "${filepath}"
+   sde::howto::_export_preamble "${filepath}"
+   sde::howto::_export_body "${filepath}"
+   sde::howto::_export_sources_section "${filepath}"
+}
+
+
+#
+# Return the bundle map in stable order (index, quirks, patterns, then the
+# lexical remainder) as newline-separated "member;filepath" records.
+#
+sde::howto::r_order_bundle_map()
+{
+   local map="$1"
+   local member
+   local line
+   local remainder=""
+   local result=""
+
+   for member in index quirks patterns
+   do
+      while IFS= read -r line
+      do
+         [ -z "${line}" ] && continue
+         if [ "${line%%;*}" = "${member}" ]
+         then
+            r_add_line "${result}" "${line}"
+            result="${RVAL}"
+         fi
+      done <<EOF
+${map}
+EOF
+   done
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+      case "${line%%;*}" in
+         index|quirks|patterns)
+         ;;
+         *)
+            r_add_line "${remainder}" "${line}"
+            remainder="${RVAL}"
+         ;;
+      esac
+   done <<EOF
+${map}
+EOF
+
+   if [ ! -z "${remainder}" ]
+   then
+      remainder="$(printf "%s\n" "${remainder}" | LC_ALL=C sort)"
+
+      while IFS= read -r line
+      do
+         [ -z "${line}" ] && continue
+         r_add_line "${result}" "${line}"
+         result="${RVAL}"
+      done <<EOF
+${remainder}
+EOF
+   fi
+
+   RVAL="${result}"
+}
+
+
+sde::howto::export()
+{
+   log_entry "sde::howto::export" "$@"
+
+   local OPTION_FORMAT
+   local OPTION_TO
+   local OPTION_ROLE
+   local OPTION_TOPIC
+   local OPTION_INCLUDE_DEPRECATED='NO'
+
+   local entries
+   local bundles
+   local line
+   local key
+   local role
+   local topic
+   local map
+   local ordered
+   local filtered
+   local member
+   local filepath
+   local outfile
+   local count=0
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::export_usage
+         ;;
+
+         --format)
+            shift
+            [ $# -eq 0 ] && sde::howto::export_usage "Missing value for --format"
+            OPTION_FORMAT="$1"
+         ;;
+
+         --to)
+            shift
+            [ $# -eq 0 ] && sde::howto::export_usage "Missing value for --to"
+            OPTION_TO="$1"
+         ;;
+
+         --role)
+            shift
+            [ $# -eq 0 ] && sde::howto::export_usage "Missing value for --role"
+            OPTION_ROLE="$1"
+         ;;
+
+         --topic)
+            shift
+            [ $# -eq 0 ] && sde::howto::export_usage "Missing value for --topic"
+            OPTION_TOPIC="$1"
+         ;;
+
+         --bundle)
+            sde::howto::export_usage "--bundle is no longer supported, one note is written per member"
+         ;;
+
+         --include-deprecated)
+            OPTION_INCLUDE_DEPRECATED='YES'
+         ;;
+
+         -*)
+            sde::howto::export_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            sde::howto::export_usage "Unexpected argument $1"
+         ;;
+      esac
+      shift
+   done
+
+   [ -z "${OPTION_FORMAT}" ] && sde::howto::export_usage "Missing --format"
+
+   case "${OPTION_FORMAT}" in
+      'obsidian')
+      ;;
+      *)
+         sde::howto::export_usage "Unsupported format '${OPTION_FORMAT}'"
+      ;;
+   esac
+
+   [ -z "${OPTION_TO}" ] && sde::howto::export_usage "Missing --to"
+
+   if [ ! -z "${OPTION_TOPIC}" ] && [ -z "${OPTION_ROLE}" ]
+   then
+      sde::howto::export_usage "--topic requires --role"
+   fi
+
+   sde::howto::r_collect_bundle_entries
+   entries="${RVAL}"
+
+   bundles=""
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      role="${line%%;*}"
+      line="${line#*;}"
+      topic="${line%%;*}"
+
+      [ ! -z "${OPTION_ROLE}" ] && [ "${role}" != "${OPTION_ROLE}" ] && continue
+      [ ! -z "${OPTION_TOPIC}" ] && [ "${topic}" != "${OPTION_TOPIC}" ] && continue
+
+      key="${role};${topic}"
+      if ! find_line "${bundles}" "${key}"
+      then
+         r_add_line "${bundles}" "${key}"
+         bundles="${RVAL}"
+      fi
+   done <<EOF
+${entries}
+EOF
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      role="${line%%;*}"
+      topic="${line#*;}"
+
+      sde::howto::r_collect_bundle_member_map "${role}" "${topic}"
+      map="${RVAL}"
+      [ -z "${map}" ] && continue
+
+      sde::howto::r_order_bundle_map "${map}"
+      ordered="${RVAL}"
+
+      if [ "${OPTION_INCLUDE_DEPRECATED}" = 'NO' ]
+      then
+         filtered=""
+         while IFS= read -r member
+         do
+            [ -z "${member}" ] && continue
+            if ! sde::howto::r_howto_is_deprecated "${member#*;}"
+            then
+               r_add_line "${filtered}" "${member}"
+               filtered="${RVAL}"
+            fi
+         done <<EOF
+${ordered}
+EOF
+         ordered="${filtered}"
+      fi
+
+      [ -z "${ordered}" ] && continue
+
+      while IFS= read -r key
+      do
+         [ -z "${key}" ] && continue
+
+         member="${key%%;*}"
+         filepath="${key#*;}"
+
+         outfile="${OPTION_TO}/${role}/${topic}/${member}.md"
+         mkdir_if_missing "${outfile%/*}"
+         redirect_exekutor "${outfile}" sde::howto::_write_obsidian_member "${role}" "${topic}" "${member}" "${filepath}"
+         count=$((count + 1))
+      done <<EOF
+${ordered}
+EOF
+   done <<EOF
+${bundles}
+EOF
+
+   if [ ${count} -eq 0 ]
+   then
+      log_info "No howtos exported to ${OPTION_TO}"
+      return 0
+   fi
+
+   log_info "Exported ${count} howto note(s) to ${OPTION_TO}"
+}
+
+
+#
+# Subscribed howto brains
+#
+# Subscriptions are a local TSV with one manifest URL per line. The fetched
+# manifest, TOC and the TOC-derived stub notes live in
+# .mulle/var/howto/brains/<name>/. The stub notes are ordinary howto files
+# with a brain_url frontmatter key. When a stub is shown, the body is fetched
+# on demand and cached under <brain>/notes/.
+#
+sde::howto::r_mulle_howto()
+{
+   local candidate
+   local executable
+   local sde
+
+   executable="${MULLE_HOWTO:-}"
+   if [ -z "${executable}" ]
+   then
+      executable="$(command -v mulle-howto 2>/dev/null)" || true
+   fi
+
+   if [ -z "${executable}" ]
+   then
+      sde="${MULLE_SDE:-${MULLE_EXECUTABLE:-}}"
+      case "${sde}" in
+         '')
+            sde="$(command -v mulle-sde 2>/dev/null)" || true
+         ;;
+
+         */*)
+         ;;
+
+         *)
+            sde="$(command -v "${sde}" 2>/dev/null)" || true
+         ;;
+      esac
+
+      case "${sde}" in
+         */*)
+            candidate="${sde%/*}/../mulle-howto/mulle-howto"
+            [ -x "${candidate}" ] && executable="${candidate}"
+         ;;
+      esac
+   fi
+
+   [ -z "${executable}" ] && return 1
+
+   RVAL="${executable}"
+}
+
+
+sde::howto::r_brain_cache_root()
+{
+   local executable
+
+   if [ ! -z "${SDE_HOWTO_BRAIN_ROOT}" ]
+   then
+      RVAL="${SDE_HOWTO_BRAIN_ROOT}"
+      return 0
+   fi
+
+   if [ ! -z "${MULLE_BRAIN_HOME}" ]
+   then
+      SDE_HOWTO_BRAIN_ROOT="${MULLE_BRAIN_HOME}"
+      RVAL="${MULLE_BRAIN_HOME}"
+      return 0
+   fi
+
+   if sde::howto::r_mulle_howto
+   then
+      executable="${RVAL}"
+      RVAL="$("${executable}" store-root 2>/dev/null)" || true
+      if [ ! -z "${RVAL}" ]
+      then
+         SDE_HOWTO_BRAIN_ROOT="${RVAL}"
+         return 0
+      fi
+   fi
+
+   SDE_HOWTO_BRAIN_ROOT="${HOME}/.mulle/etc/howto/brains"
+   RVAL="${SDE_HOWTO_BRAIN_ROOT}"
+}
+
+sde::howto::r_brain_cache_dir()
+{
+   local name="$1"
+   local root
+
+   sde::howto::r_brain_cache_root
+   root="${RVAL}"
+   RVAL="${root}/${name}"
+}
+
+
+#
+# Return the brain name for a store howto root in RVAL. Explicit publisher
+# roots have no brain and return an empty RVAL.
+#
+sde::howto::r_brain_for_howto_root()
+{
+   local root="$1"
+   local brain_root
+   local rest
+
+   RVAL=""
+
+   sde::howto::r_brain_cache_root
+   brain_root="${RVAL}"
+
+   case "${root}" in
+      "${brain_root}/"*/howto)
+         rest="${root#${brain_root}/}"
+         RVAL="${rest%%/*}"
+      ;;
+   esac
+}
+
+
+#
+# Return the brain name for a store howto file in RVAL. Returns 1 when the
+# file is not a store stub.
+#
+sde::howto::r_brain_for_howto_path()
+{
+   local filepath="$1"
+   local brain_root
+   local rest
+
+   RVAL=""
+
+   sde::howto::r_brain_cache_root
+   brain_root="${RVAL}"
+
+   case "${filepath}" in
+      "${brain_root}/"*/howto/*)
+         rest="${filepath#${brain_root}/}"
+         RVAL="${rest%%/*}"
+         return 0
+      ;;
+   esac
+
+   return 1
+}
+
+
+#
+# Build a qualified note ID from its parts. brain and member may be empty.
+#
+sde::howto::r_qualified_howto_id()
+{
+   local brain="$1"
+   local role="$2"
+   local topic="$3"
+   local member="${4:-index}"
+   local id
+
+   id="${role}/${topic}"
+   if [ ! -z "${member}" -a "${member}" != 'index' ]
+   then
+      id="${id}/${member}"
+   fi
+
+   if [ ! -z "${brain}" ]
+   then
+      id="${brain}/${id}"
+   fi
+
+   RVAL="${id}"
+}
+
+
+#
+# Return the identity of a store howto in RVAL, qualified with its brain when
+# it is a store stub.
+#
+sde::howto::r_howto_id()
+{
+   local filepath="$1"
+   local brain
+   local relpath
+   local role
+   local rest
+   local topic
+   local member
+
+   sde::howto::r_brain_for_howto_path "${filepath}"
+   brain="${RVAL}"
+
+   relpath="${filepath##*howto/}"
+   case "${relpath}" in
+      */*/*.md)
+         role="${relpath%%/*}"
+         rest="${relpath#*/}"
+         topic="${rest%%/*}"
+         member="${rest#${topic}/}"
+         member="${member%.md}"
+      ;;
+      */*.md)
+         role="${relpath%%/*}"
+         rest="${relpath#*/}"
+         topic="${rest%.md}"
+         member="index"
+      ;;
+      *)
+         r_extensionless_basename "${filepath}"
+         RVAL="${RVAL}"
+         return 0
+      ;;
+   esac
+
+   sde::howto::r_qualified_howto_id "${brain}" "${role}" "${topic}" "${member}"
+}
+
+
+sde::howto::r_subscription_file()
+{
+   local file="${BRAIN_FIND_SUBSCRIPTIONS:-}"
+
+   if [ -z "${file}" ]
+   then
+      sde::howto::r_brain_cache_root
+      file="${RVAL}/SUBSCRIPTIONS.tsv"
+   fi
+
+   RVAL="${file}"
+}
+
+sde::howto::r_subscription_urls()
+{
+   local file
+   local url
+   local urls=""
+
+   sde::howto::r_subscription_file
+   file="${RVAL}"
+
+   if [ ! -f "${file}" ]
+   then
+      RVAL=""
+      return 1
+   fi
+
+   while IFS= read -r url
+   do
+      case "${url}" in
+         ''|'#'*)
+            continue
+         ;;
+      esac
+      r_add_line "${urls}" "${url}"
+      urls="${RVAL}"
+   done < "${file}"
+
+   RVAL="${urls}"
+}
+
+sde::howto::r_subscription_has_url()
+{
+   local wanted="$1"
+   local url
+   local urls
+
+   sde::howto::r_subscription_urls || return 1
+   urls="${RVAL}"
+
+   while IFS= read -r url
+   do
+      [ "${url}" = "${wanted}" ] && return 0
+   done <<EOF
+${urls}
+EOF
+
+   return 1
+}
+
+sde::howto::_add_subscription_url()
+{
+   local file
+   local url
+
+   url="$1"
+
+   sde::howto::r_subscription_has_url "${url}" && return 0
+
+   sde::howto::r_subscription_file
+   file="${RVAL}"
+
+   mkdir_if_missing "${file%/*}" || return 1
+   printf '%s\n' "${url}" >> "${file}"
+}
+
+sde::howto::_remove_subscription_url()
+{
+   local file
+   local tmp
+   local url
+
+   url="$1"
+
+   sde::howto::r_subscription_file
+   file="${RVAL}"
+   [ -f "${file}" ] || return 1
+
+   tmp="${file}.tmp"
+   awk -v url="${url}" '$0 != url' "${file}" > "${tmp}" || return 1
+   exekutor mv -f "${tmp}" "${file}"
+}
+
+sde::howto::_write_brain_cache_meta()
+{
+   local brain="$1"
+   local url="$2"
+   local cache
+
+   sde::howto::r_brain_cache_dir "${brain}"
+   cache="${RVAL}"
+
+   mkdir_if_missing "${cache}" >/dev/null 2>&1
+   printf '%s\n' "${url}" > "${cache}/url"
+   printf '%s\n' "${brain}" > "${cache}/brain"
+}
+
+sde::howto::r_brain_cache_dir_for_url()
+{
+   local dir
+   local root
+   local url
+   local wanted="$1"
+
+   sde::howto::r_brain_cache_root
+   root="${RVAL}"
+
+   [ -d "${root}" ] || return 1
+
+   shell_enable_nullglob
+   for dir in "${root}"/*
+   do
+      [ -f "${dir}/url" ] || continue
+      IFS= read -r url < "${dir}/url" || continue
+      if [ "${url}" = "${wanted}" ]
+      then
+         shell_disable_nullglob
+         RVAL="${dir}"
+         return 0
+      fi
+   done
+   shell_disable_nullglob
+
+   return 1
+}
+
+sde::howto::r_subscription_url_flags()
+{
+   local allow_http='NO'
+   local allow_local='NO'
+   local url="$1"
+   local us
+
+   us="$(printf '\037')"
+
+   case "${url}" in
+      http://*)
+         allow_http='YES'
+      ;;
+      file://*|/*|./*|../*)
+         allow_local='YES'
+      ;;
+      *://*)
+      ;;
+      *)
+         allow_local='YES'
+      ;;
+   esac
+
+   RVAL="${allow_local}${us}${allow_http}"
+}
+
+sde::howto::r_subscription_brain_url()
+{
+   local brain
+   local cache
+   local url
+   local urls
+   local wanted="$1"
+
+   sde::howto::r_subscription_urls || return 1
+   urls="${RVAL}"
+
+   while IFS= read -r url
+   do
+      [ -z "${url}" ] && continue
+
+      if sde::howto::r_brain_cache_dir_for_url "${url}"
+      then
+         cache="${RVAL}"
+         if [ -f "${cache}/brain" ]
+         then
+            IFS= read -r brain < "${cache}/brain"
+         else
+            r_basename "${cache}"
+            brain="${RVAL}"
+         fi
+
+         if [ "${brain}" = "${wanted}" ]
+         then
+            RVAL="${url}"
+            return 0
+         fi
+      fi
+
+      sde::howto::r_brain_name_from_url "${url}"
+      if [ "${RVAL}" = "${wanted}" ]
+      then
+         RVAL="${url}"
+         return 0
+      fi
+   done <<EOF
+${urls}
+EOF
+
+   return 1
+}
+
+sde::howto::r_subscription_entries()
+{
+   local brain
+   local cache
+   local entries=""
+   local summary
+   local tags
+   local updated
+   local url
+   local urls
+   local us
+
+   us="$(printf '\037')"
+
+   sde::howto::r_subscription_urls || \
+   {
+      RVAL=""
+      return 1
+   }
+   urls="${RVAL}"
+
+   while IFS= read -r url
+   do
+      [ -z "${url}" ] && continue
+
+      brain=""
+      summary=""
+      tags=""
+      updated=""
+
+      if sde::howto::r_brain_cache_dir_for_url "${url}"
+      then
+         cache="${RVAL}"
+         if [ -f "${cache}/brain" ]
+         then
+            IFS= read -r brain < "${cache}/brain"
+         fi
+         if [ -f "${cache}/BRAIN.md" ]
+         then
+            sde::howto::r_howto_meta "${cache}/BRAIN.md" "summary"
+            summary="${RVAL}"
+            sde::howto::r_howto_meta "${cache}/BRAIN.md" "tags"
+            tags="${RVAL}"
+            sde::howto::r_howto_meta "${cache}/BRAIN.md" "updated"
+            updated="${RVAL}"
+         fi
+      fi
+
+      if [ -z "${brain}" ]
+      then
+         sde::howto::r_brain_name_from_url "${url}"
+         brain="${RVAL}"
+      fi
+
+      r_add_line "${entries}" "${brain}${us}${summary}${us}${url}${us}${tags}${us}${updated}"
+      entries="${RVAL}"
+   done <<EOF
+${urls}
+EOF
+
+   RVAL="$(printf "%s\n" "${entries}" | LC_ALL=C sort)"
+}
+
+#
+# Emit unit-separator records id<US>relpath for one TOC entry.
+#   bundle id role/topic          -> role/topic/index.md
+#   member id role/topic/member   -> role/topic/member.md
+# The optional Members column adds role/topic/<member>.md records.
+#
+sde::howto::r_brain_note_paths()
+{
+   local id="$1"
+   local members="$2"
+   local role
+   local topic
+   local member
+   local relpath
+   local us
+
+   us="$(printf '\037')"
+
+   case "${id}" in
+      */*/*)
+         relpath="${id}.md"
+         sde::howto::r_bundle_parts_from_path "${relpath}" || return 1
+         printf "%s%s%s\n" "${id}" "${us}" "${relpath}"
+         return 0
+      ;;
+      */*)
+         relpath="${id}/index.md"
+         sde::howto::r_bundle_parts_from_path "${relpath}" || return 1
+         printf "%s%s%s\n" "${id}" "${us}" "${relpath}"
+         role="${id%%/*}"
+         topic="${id#*/}"
+      ;;
+      *)
+         return 1
+      ;;
+   esac
+
+   printf "%s\n" "${members}" | tr ',' '\n' | while IFS= read -r member
+   do
+      member="${member#"${member%%[![:space:]]*}"}"
+      member="${member%"${member##*[![:space:]]}"}"
+      [ -z "${member}" ] && continue
+      [ "${member}" = 'index' ] && continue
+      case "${member}" in
+         */*|.|..|*..*)
+            continue
+         ;;
+      esac
+      printf "%s%s%s/%s.md\n" "${role}/${topic}/${member}" "${us}" "${role}/${topic}" "${member}"
+   done
+}
+
+#
+# Parse the first Markdown table in a TOC file. Emits unit-separator
+# delimited records:
+#   R<US>id<US>title<US>description<US>members<US>updated<US>tags<US>END
+#
+sde::howto::r_parse_toc()
+{
+   local file="$1"
+
+   awk -F'|' '
+      function trim(s) { gsub(/^[ \t\r]+/, "", s); gsub(/[ \t\r]+$/, "", s); return s }
+      function clean(s) { gsub(/[\t\037]/, " ", s); return s }
+      BEGIN { header = 0; id = 0; title = 0; desc = 0; members = 0; updated = 0; tags = 0 }
+      {
+         line = $0
+         if (line !~ /^[ \t]*\|/)
+         {
+            if (line ~ /^[ \t]*$/) next
+            if (header) exit
+            next
+         }
+         n = split(line, a, "|")
+         if (!header)
+         {
+            for (i = 2; i < n; i++)
+            {
+               k = tolower(trim(a[i]))
+               if (k == "id") id = i
+               else if (k == "title") title = i
+               else if (k == "what it covers" || k == "description" || k == "summary") desc = i
+               else if (k == "members" || k == "files") members = i
+               else if (k == "updated") updated = i
+               else if (k == "tags" || k == "keywords") tags = i
+            }
+            header = (id ? 1 : -1)
+            next
+         }
+         issep = 1
+         for (i = 2; i < n; i++)
+         {
+            if (trim(a[i]) !~ /^:?-+:?$/) { issep = 0; break }
+         }
+         if (issep) next
+         v_id = id ? trim(a[id]) : ""
+         if (v_id == "") next
+         v_title = title ? trim(a[title]) : ""
+         v_desc = desc ? trim(a[desc]) : ""
+         v_members = members ? trim(a[members]) : ""
+         v_updated = updated ? trim(a[updated]) : ""
+         v_tags = tags ? trim(a[tags]) : ""
+         printf "R\037%s\037%s\037%s\037%s\037%s\037%s\037END\n", \
+            clean(v_id), clean(v_title), clean(v_desc), clean(v_members), clean(v_updated), clean(v_tags)
+      }
+   ' "${file}"
+}
+
+#
+# Map a TOC path like role/topic/member.md or role/topic.md to
+#   role;topic;member
+# Returns 1 if the path is not a usable howto path.
+#
+sde::howto::r_bundle_parts_from_path()
+{
+   local relpath="$1"
+   local rest
+   local role
+   local topic
+   local member
+
+   relpath="${relpath#/}"
+
+   case "${relpath}" in
+      *.md)
+         relpath="${relpath%.md}"
+      ;;
+      *)
+         return 1
+      ;;
+   esac
+
+   case "${relpath}" in
+      */*/*)
+         role="${relpath%%/*}"
+         rest="${relpath#*/}"
+         topic="${rest%%/*}"
+         member="${rest#*/}"
+      ;;
+      */*)
+         role="${relpath%%/*}"
+         topic="${relpath#*/}"
+         member="index"
+      ;;
+      *)
+         return 1
+      ;;
+   esac
+
+   case "${role}" in
+      ''|.|..|*..*|*/*)
+         return 1
+      ;;
+   esac
+   case "${topic}" in
+      ''|.|..|*..*|*/*)
+         return 1
+      ;;
+   esac
+   case "${member}" in
+      ''|.|..|*..*)
+         return 1
+      ;;
+   esac
+
+   RVAL="${role};${topic};${member}"
+}
+
+sde::howto::r_is_url()
+{
+   case "$1" in
+      *://*)
+         return 0
+      ;;
+   esac
+   return 1
+}
+
+sde::howto::r_dirname_url()
+{
+   local url="$1"
+
+   case "${url}" in
+      */)
+         RVAL="${url}"
+      ;;
+      */*)
+         RVAL="${url%/*}/"
+      ;;
+      *)
+         RVAL=""
+      ;;
+   esac
+}
+
+#
+# Resolve a relative reference against a base URL or a local path.
+#
+sde::howto::r_resolve_url()
+{
+   local base="$1"
+   local rel="$2"
+
+   case "${rel}" in
+      *://*|/*)
+         RVAL="${rel}"
+         return 0
+      ;;
+   esac
+
+   if [ -z "${base}" ]
+   then
+      RVAL="${rel}"
+      return 0
+   fi
+
+   case "${base}" in
+      */)
+         RVAL="${base}${rel}"
+         return 0
+      ;;
+      *://*)
+         RVAL="${base%/*}/${rel}"
+         return 0
+      ;;
+   esac
+
+   if [ -d "${base}" ]
+   then
+      RVAL="${base%/}/${rel}"
+   else
+      RVAL="${base%/*}/${rel}"
+   fi
+}
+
+sde::howto::r_brain_name_from_url()
+{
+   local url="$1"
+   local base
+
+   url="${url%%[?#]*}"
+   url="${url%/}"
+   base="${url##*/}"
+
+   case "${base}" in
+      BRAIN.md|brain.md|index.md|index.json)
+         url="${url%/*}"
+         base="${url##*/}"
+      ;;
+   esac
+
+   base="${base%.md}"
+   base="${base%.json}"
+   [ -z "${base}" ] && base="brain"
+
+   RVAL="${base}"
+}
+
+#
+# Fetch url into dest. HTTPS is always allowed, plain HTTP and local paths
+# only with the corresponding allow flag.
+#
+sde::howto::r_fetch_url()
+{
+   local url="$1"
+   local dest="$2"
+   local allow_local="${3:-NO}"
+   local allow_http="${4:-NO}"
+   local src
+   local proto
+
+   case "${url}" in
+      https://*)
+         proto='=https'
+      ;;
+      http://*)
+         [ "${allow_http}" = 'YES' ] || return 1
+         proto='=http,https'
+      ;;
+      file://*)
+         [ "${allow_local}" = 'YES' ] || return 1
+         src="${url#file://}"
+         case "${src}" in
+            /*)
+            ;;
+            localhost/*)
+               src="/${src#localhost/}"
+            ;;
+            *)
+               return 1
+            ;;
+         esac
+         [ -f "${src}" ] || return 1
+         exekutor cp -f "${src}" "${dest}" || return 1
+         [ -f "${dest}" ] || return 1
+         return 0
+      ;;
+      *://*)
+         return 1
+      ;;
+      *)
+         [ "${allow_local}" = 'YES' ] || return 1
+         [ -f "${url}" ] || return 1
+         exekutor cp -f "${url}" "${dest}" || return 1
+         [ -f "${dest}" ] || return 1
+         return 0
+      ;;
+   esac
+
+   if ! command -v curl >/dev/null 2>&1
+   then
+      log_error "curl is required to fetch '${url}'"
+      return 1
+   fi
+
+   exekutor curl -fsSL \
+      --max-time 20 \
+      --max-filesize 1048576 \
+      --proto "${proto}" \
+      --proto-redir "${proto}" \
+      -o "${dest}" \
+      "${url}" || return 1
+
+   [ -f "${dest}" ] || return 1
+}
+
+sde::howto::_write_brain_stub()
+{
+   local stubfile="$1"
+   local brain="$2"
+   local id="$3"
+   local title="$4"
+   local description="$5"
+   local relpath="$6"
+   local url="$7"
+   local updated="$8"
+   local tags="$9"
+   local allow_local="${10}"
+   local allow_http="${11}"
+   local brain_updated="${12}"
+   local parts
+   local role
+   local topic
+   local member
+   local summary
+
+   sde::howto::r_bundle_parts_from_path "${relpath}" || return 1
+   parts="${RVAL}"
+   role="${parts%%;*}"
+   parts="${parts#*;}"
+   topic="${parts%%;*}"
+   member="${parts#*;}"
+
+   summary="${description}"
+   [ -z "${summary}" ] && summary="${title}"
+   [ -z "${summary}" ] && summary="Subscribed howto from brain ${brain}."
+
+   [ -z "${title}" ] && title="${id}"
+
+   mkdir_if_missing "${stubfile%/*}" || return 1
+
+   {
+      printf '%s\n' '---'
+      printf 'role: %s\n' "${role}"
+      printf 'topic: %s\n' "${topic}"
+      printf 'member: %s\n' "${member}"
+      printf 'summary: %s\n' "${summary}"
+      if [ ! -z "${tags}" ]
+      then
+         printf 'keywords: %s\n' "${tags}"
+      fi
+      if [ ! -z "${updated}" ]
+      then
+         printf 'updated: %s\n' "${updated}"
+      fi
+      if [ ! -z "${brain_updated}" ]
+      then
+         printf 'date: %s\n' "${brain_updated}"
+      fi
+      printf 'status: reviewed\n'
+      printf 'brain: %s\n' "${brain}"
+      printf 'brain_id: %s\n' "${id}"
+      printf 'brain_path: %s\n' "${relpath}"
+      printf 'brain_url: %s\n' "${url}"
+      printf 'brain_allow_local: %s\n' "${allow_local}"
+      printf 'brain_allow_http: %s\n' "${allow_http}"
+      printf 'source: brain:%s\n' "${brain}"
+      printf '%s\n' '---'
+      printf '# %s\n\n' "${title}"
+      printf 'Remote howto note from brain "%s".\n\n' "${brain}"
+      printf 'Source: %s\n' "${url}"
+   } > "${stubfile}" || return 1
+}
+
+sde::howto::_write_subscription_config()
+{
+   local brain="$1"
+   local manifest_url="$2"
+
+   sde::howto::_write_brain_cache_meta "${brain}" "${manifest_url}" || return 1
+   sde::howto::_add_subscription_url "${manifest_url}"
+}
+
+#
+# If filepath is a subscribed brain stub, fetch its note body on demand.
+# Returns the cached note path in RVAL. Returns 1 for ordinary howto files.
+#
+sde::howto::r_materialize_brain_note()
+{
+   local stub="$1"
+   local url
+   local relpath
+   local brain
+   local allow_local
+   local allow_http
+   local cache_dir
+   local dest
+
+   sde::howto::r_howto_meta "${stub}" "brain_url"
+   url="${RVAL}"
+   [ -z "${url}" ] && return 1
+
+   sde::howto::r_howto_meta "${stub}" "brain_path"
+   relpath="${RVAL}"
+   sde::howto::r_howto_meta "${stub}" "brain"
+   brain="${RVAL}"
+
+   [ -z "${relpath}" ] && return 1
+   [ -z "${brain}" ] && return 1
+
+   case "${brain}" in
+      .|..|*..*|*[!A-Za-z0-9._-]*)
+         log_warning "Refusing unsafe brain name '${brain}'"
+         return 1
+      ;;
+   esac
+
+   case "${relpath}" in
+      /*|..|../*|*/../*|*/..)
+         log_warning "Refusing unsafe brain path '${relpath}'"
+         return 1
+      ;;
+   esac
+
+   sde::howto::r_howto_meta "${stub}" "brain_allow_local"
+   allow_local="${RVAL:-NO}"
+   sde::howto::r_howto_meta "${stub}" "brain_allow_http"
+   allow_http="${RVAL:-NO}"
+
+   sde::howto::r_brain_cache_dir "${brain}"
+   cache_dir="${RVAL}"
+   dest="${cache_dir}/notes/${relpath}"
+
+   mkdir_if_missing "${dest%/*}" >/dev/null 2>&1
+
+   if sde::howto::r_fetch_url "${url}" "${dest}" "${allow_local}" "${allow_http}"
+   then
+      RVAL="${dest}"
+      return 0
+   fi
+
+   if [ -f "${dest}" ]
+   then
+      log_warning "Could not refresh '${url}', using cached note"
+      RVAL="${dest}"
+      return 0
+   fi
+
+   log_warning "Could not fetch '${url}'"
+   return 1
+}
+
+sde::howto::subscribe()
+{
+   log_entry "sde::howto::subscribe" "$@"
+
+   local OPTION_NAME=""
+   local OPTION_FORCE='NO'
+   local OPTION_ALLOW_HTTP='NO'
+   local OPTION_ALLOW_LOCAL='NO'
+   local manifest_url
+   local brain
+   local summary
+   local updated
+   local toc_rel
+   local toc_url
+   local base_url
+   local manifest_dir
+   local tocfile
+   local manifestfile
+   local parent
+   local tmp
+   local cache
+   local name
+   local id
+   local note_id
+   local title
+   local description
+   local members
+   local row_updated
+   local tags
+   local notes_list
+   local relpath
+   local role
+   local topic
+   local member
+   local parts
+   local stubfile
+   local url
+   local count
+   local seen_stubs
+   local us
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::subscribe_usage
+         ;;
+
+         --name)
+            shift
+            [ $# -eq 0 ] && sde::howto::subscribe_usage "Missing value for --name"
+            OPTION_NAME="$1"
+         ;;
+
+         --force)
+            OPTION_FORCE='YES'
+         ;;
+
+         --allow-http)
+            OPTION_ALLOW_HTTP='YES'
+         ;;
+
+         --allow-local)
+            OPTION_ALLOW_LOCAL='YES'
+         ;;
+
+         -*)
+            sde::howto::subscribe_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+
+      shift
+   done
+
+   [ $# -eq 0 ] && sde::howto::subscribe_usage "Missing manifest URL"
+   [ $# -gt 1 ] && sde::howto::subscribe_usage "Unexpected argument \"$2\""
+
+   manifest_url="$1"
+
+   case "${manifest_url}" in
+      https://*)
+      ;;
+      http://*)
+         [ "${OPTION_ALLOW_HTTP}" = 'YES' ] || \
+            sde::howto::subscribe_usage "Refusing plain http URL, use --allow-http"
+      ;;
+      file://*|/*|./*|../*)
+         [ "${OPTION_ALLOW_LOCAL}" = 'YES' ] || \
+            sde::howto::subscribe_usage "Refusing local manifest, use --allow-local"
+      ;;
+      *://*)
+         sde::howto::subscribe_usage "Unsupported URL scheme in \"${manifest_url}\""
+      ;;
+      *)
+         [ "${OPTION_ALLOW_LOCAL}" = 'YES' ] || \
+            sde::howto::subscribe_usage "Refusing local manifest, use --allow-local"
+      ;;
+   esac
+
+   sde::howto::r_brain_cache_root
+   parent="${RVAL}"
+   mkdir_if_missing "${parent}" || fail "Could not create '${parent}'"
+
+   tmp="$(mktemp -d "${parent}/.subscribe.XXXXXX")" || fail "Could not create temporary directory"
+   manifestfile="${tmp}/BRAIN.md"
+
+   if ! sde::howto::r_fetch_url "${manifest_url}" "${manifestfile}" "${OPTION_ALLOW_LOCAL}" "${OPTION_ALLOW_HTTP}"
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Could not fetch manifest '${manifest_url}'"
+   fi
+
+   if [ ! -s "${manifestfile}" ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Fetched manifest is empty: '${manifest_url}'"
+   fi
+
+   if ! sde::howto::r_howto_meta "${manifestfile}" "x-brain-manifest"
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Not a brain manifest (missing frontmatter): '${manifest_url}'"
+   fi
+
+   if [ "${RVAL}" != '1' ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Unsupported brain manifest version '${RVAL}' (expected 1)"
+   fi
+
+   brain="${OPTION_NAME}"
+   if [ -z "${brain}" ]
+   then
+      sde::howto::r_howto_meta "${manifestfile}" "brain"
+      brain="${RVAL}"
+   fi
+   if [ -z "${brain}" ]
+   then
+      sde::howto::r_brain_name_from_url "${manifest_url}"
+      brain="${RVAL}"
+   fi
+
+   case "${brain}" in
+      ''|*[!A-Za-z0-9._-]*)
+         exekutor rm -rf "${tmp}"
+         fail "Invalid brain name '${brain}' (use letters, digits, dot, dash or underscore)"
+      ;;
+   esac
+
+   sde::howto::r_howto_meta "${manifestfile}" "summary"
+   summary="${RVAL}"
+   sde::howto::r_howto_meta "${manifestfile}" "updated"
+   updated="${RVAL}"
+   [ -z "${updated}" ] && updated="$(date -u +%Y-%m-%d)"
+
+   sde::howto::r_howto_meta "${manifestfile}" "toc"
+   toc_rel="${RVAL}"
+
+   if [ -z "${toc_rel}" ]
+   then
+      toc_url="${manifest_url}"
+      tocfile="${manifestfile}"
+   else
+      sde::howto::r_resolve_url "${manifest_url}" "${toc_rel}"
+      toc_url="${RVAL}"
+      tocfile="${tmp}/TOC.md"
+
+      if ! sde::howto::r_fetch_url "${toc_url}" "${tocfile}" "${OPTION_ALLOW_LOCAL}" "${OPTION_ALLOW_HTTP}"
+      then
+         exekutor rm -rf "${tmp}"
+         fail "Could not fetch TOC '${toc_url}'"
+      fi
+   fi
+
+   sde::howto::r_howto_meta "${manifestfile}" "base_url"
+   base_url="${RVAL}"
+
+   if [ -z "${base_url}" ]
+   then
+      sde::howto::r_dirname_url "${manifest_url}"
+      base_url="${RVAL}"
+   else
+      case "${base_url}" in
+         *://*|/*)
+         ;;
+         *)
+            sde::howto::r_dirname_url "${manifest_url}"
+            manifest_dir="${RVAL}"
+            sde::howto::r_resolve_url "${manifest_dir}" "${base_url}"
+            base_url="${RVAL}"
+         ;;
+      esac
+   fi
+
+   if [ -z "${base_url}" ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Manifest has no usable base_url: '${manifest_url}'"
+   fi
+
+   case "${base_url}" in
+      */)
+      ;;
+      *)
+         base_url="${base_url}/"
+      ;;
+   esac
+
+   if ! sde::howto::r_parse_toc "${tocfile}" > "${tmp}/toc.tsv"
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Could not parse TOC '${toc_url}'"
+   fi
+
+   if [ ! -s "${tmp}/toc.tsv" ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "TOC '${toc_url}' has no usable entries"
+   fi
+
+   us="$(printf '\037')"
+   count=0
+   seen_stubs=""
+
+   while IFS="${us}" read -r _marker id title description members row_updated tags _end
+   do
+      [ -z "${id}" ] && continue
+      [ -z "${row_updated}" ] && row_updated="${updated}"
+
+      notes_list="$(sde::howto::r_brain_note_paths "${id}" "${members}")"
+      if [ -z "${notes_list}" ]
+      then
+         log_warning "Skipping TOC id '${id}' (expected role/topic[/member])"
+         continue
+      fi
+
+      while IFS="${us}" read -r note_id relpath
+      do
+         [ -z "${relpath}" ] && continue
+
+         if ! sde::howto::r_bundle_parts_from_path "${relpath}"
+         then
+            log_warning "Skipping TOC path '${relpath}' (expected role/topic[/member].md)"
+            continue
+         fi
+
+         parts="${RVAL}"
+         role="${parts%%;*}"
+         parts="${parts#*;}"
+         topic="${parts%%;*}"
+         member="${parts#*;}"
+
+         stubfile="${tmp}/howto/${role}/${topic}/${member}.md"
+
+         if find_line "${seen_stubs}" "${stubfile}"
+         then
+            continue
+         fi
+         r_add_line "${seen_stubs}" "${stubfile}"
+         seen_stubs="${RVAL}"
+
+         sde::howto::r_resolve_url "${base_url}" "${relpath}"
+         url="${RVAL}"
+
+         if ! sde::howto::_write_brain_stub "${stubfile}" \
+                                                "${brain}" \
+                                                "${note_id}" \
+                                                "${title}" \
+                                                "${description}" \
+                                                "${relpath}" \
+                                                "${url}" \
+                                                "${row_updated}" \
+                                                "${tags}" \
+                                                "${OPTION_ALLOW_LOCAL}" \
+                                                "${OPTION_ALLOW_HTTP}" \
+                                                "${updated}"
+         then
+            exekutor rm -rf "${tmp}"
+            fail "Could not write stub '${stubfile}'"
+         fi
+
+         count=$((count + 1))
+      done <<EOF
+${notes_list}
+EOF
+   done < "${tmp}/toc.tsv"
+
+   if [ ${count} -eq 0 ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "TOC '${toc_url}' produced no howto stubs"
+   fi
+
+   sde::howto::r_brain_cache_dir "${brain}"
+   cache="${RVAL}"
+
+   if [ -d "${cache}" ] && [ "${OPTION_FORCE}" != 'YES' ]
+   then
+      exekutor rm -rf "${tmp}"
+      fail "Brain '${brain}' is already subscribed (use --force to replace)"
+   fi
+
+   exekutor rm -rf "${cache}"
+   exekutor mv "${tmp}" "${cache}" || fail "Could not install brain cache at '${cache}'"
+
+   if ! sde::howto::_write_subscription_config "${brain}" \
+                                                "${manifest_url}"
+   then
+      exekutor rm -rf "${cache}"
+      fail "Could not write subscription for '${brain}'"
+   fi
+
+   log_info "Subscribed '${brain}' (${count} note(s)) from ${manifest_url}"
+}
+
+sde::howto::unsubscribe()
+{
+   log_entry "sde::howto::unsubscribe" "$@"
+
+   local cache
+   local name
+   local url
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::unsubscribe_usage
+         ;;
+
+         -*)
+            sde::howto::unsubscribe_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+
+      shift
+   done
+
+   [ $# -eq 0 ] && sde::howto::unsubscribe_usage "Missing brain name"
+   [ $# -gt 1 ] && sde::howto::unsubscribe_usage "Unexpected argument \"$2\""
+
+   name="$1"
+
+   case "${name}" in
+      ''|*[!A-Za-z0-9._-]*)
+         sde::howto::unsubscribe_usage "Invalid brain name '${name}'"
+      ;;
+   esac
+
+   cache=""
+   url=""
+   if sde::howto::r_subscription_brain_url "${name}"
+   then
+      url="${RVAL}"
+      if sde::howto::r_brain_cache_dir_for_url "${url}"
+      then
+         cache="${RVAL}"
+      fi
+      sde::howto::_remove_subscription_url "${url}" || \
+         fail "Could not remove subscription '${name}'"
+   fi
+
+   if [ -z "${cache}" ]
+   then
+      sde::howto::r_brain_cache_dir "${name}"
+      cache="${RVAL}"
+   fi
+
+   if [ ! -d "${cache}" ] && [ -z "${url}" ]
+   then
+      fail "No subscription named '${name}'"
+   fi
+
+   [ -d "${cache}" ] && exekutor rm -rf "${cache}"
+
+   log_info "Unsubscribed '${name}'"
+}
+
+sde::howto::subscriptions()
+{
+   log_entry "sde::howto::subscriptions" "$@"
+
+   local brain
+   local entries
+   local manifest
+   local summary
+   local tags
+   local updated
+   local us
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::subscriptions_usage
+         ;;
+
+         -*)
+            sde::howto::subscriptions_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            sde::howto::subscriptions_usage "Unexpected argument \"$1\""
+         ;;
+      esac
+   done
+
+   us="$(printf '\037')"
+
+   sde::howto::r_subscription_entries
+   entries="${RVAL}"
+
+   if [ -z "${entries}" ]
+   then
+      log_info "No subscriptions"
+      return 0
+   fi
+
+   printf "%-24s %-12s %s\n" "NAME" "UPDATED" "SUMMARY"
+
+   while IFS="${us}" read -r brain summary manifest tags updated _end
+   do
+      [ -z "${brain}" ] && continue
+
+      printf "%-24s %-12s %s\n" "${brain}" "${updated:--}" "${summary}"
+      if [ ! -z "${manifest}" ]
+      then
+         printf "%24s %-12s %s\n" "" "" "${manifest}"
+      fi
+   done <<EOF
+${entries}
+EOF
+}
+
+sde::howto::refresh()
+{
+   log_entry "sde::howto::refresh" "$@"
+
+   local OPTION_NAME=""
+   local allow_http
+   local allow_local
+   local flags
+   local manifest
+   local url
+   local urls
+   local us
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::refresh_usage
+         ;;
+
+         -*)
+            sde::howto::refresh_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+
+      shift
+   done
+
+   [ $# -gt 1 ] && sde::howto::refresh_usage "Unexpected argument \"$2\""
+   OPTION_NAME="${1:-}"
+
+   us="$(printf '\037')"
+
+   manifest=""
+   if [ ! -z "${OPTION_NAME}" ]
+   then
+      sde::howto::r_subscription_brain_url "${OPTION_NAME}"
+      manifest="${RVAL}"
+      [ -z "${manifest}" ] && fail "No subscription named '${OPTION_NAME}'"
+      urls="${manifest}"
+   else
+      sde::howto::r_subscription_urls
+      urls="${RVAL}"
+
+      if [ -z "${urls}" ]
+      then
+         log_info "No subscriptions"
+         return 0
+      fi
+   fi
+
+   while IFS= read -r url
+   do
+      [ -z "${url}" ] && continue
+
+      set -- --force
+
+      sde::howto::r_subscription_url_flags "${url}"
+      flags="${RVAL}"
+      allow_local="${flags%%${us}*}"
+      allow_http="${flags#*${us}}"
+
+      [ "${allow_local}" = 'YES' ] && set -- "$@" --allow-local
+      [ "${allow_http}" = 'YES' ] && set -- "$@" --allow-http
+      set -- "$@" "${url}"
+
+      sde::howto::subscribe "$@" || return 1
+   done <<EOF
+${urls}
+EOF
+}
+
+
+sde::howto::r_table_cell()
+{
+   local value="$1"
+
+   RVAL="$(printf '%s' "${value}" | tr '\n\r\t' '   ' | sed 's/|/\\|/g')"
+}
+
+sde::howto::brain()
+{
+   log_entry "sde::howto::brain" "$@"
+
+   local OPTION_OUTPUT=".mulle/var/howto"
+   local OPTION_SOURCE=""
+   local OPTION_NAME=""
+   local OPTION_SUMMARY=""
+   local OPTION_OUT_OF_SCOPE=""
+   local OPTION_BASE_URL=""
+   local OPTION_INCLUDE_DEPRECATED='NO'
+   local OPTION_TOC_ONLY='NO'
+   local entries
+   local line
+   local role
+   local topic
+   local member
+   local filepath
+   local key
+   local bundles=""
+   local bundle
+   local bundle_role
+   local bundle_topic
+   local map
+   local ordered
+   local indexfile
+   local entry
+   local entry_member
+   local entry_filepath
+   local title
+   local summary
+   local keywords
+   local updated
+   local members
+   local rows=""
+   local brain_keywords=""
+   local tags=""
+   local max_updated=""
+   local count=0
+   local name
+   local base_url
+   local roots
+   local root
+   local first_root
+   local today
+   local outdir
+   local brain_file
+   local toc_file
+   local us
+   local cell_title
+   local cell_summary
+   local cell_members
+   local cell_tags
+   local row_id
+   local row_title
+   local row_summary
+   local row_members
+   local row_updated
+   local row_tags
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::howto::brain_usage
+         ;;
+
+         --source)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --source"
+            OPTION_SOURCE="$1"
+         ;;
+
+         --output)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --output"
+            OPTION_OUTPUT="$1"
+         ;;
+
+         --name)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --name"
+            OPTION_NAME="$1"
+         ;;
+
+         --summary)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --summary"
+            OPTION_SUMMARY="$1"
+         ;;
+
+         --out-of-scope)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --out-of-scope"
+            OPTION_OUT_OF_SCOPE="$1"
+         ;;
+
+         --base-url)
+            shift
+            [ $# -eq 0 ] && sde::howto::brain_usage "Missing value for --base-url"
+            OPTION_BASE_URL="$1"
+         ;;
+
+         --include-deprecated)
+            OPTION_INCLUDE_DEPRECATED='YES'
+         ;;
+
+         --toc-only)
+            OPTION_TOC_ONLY='YES'
+         ;;
+
+         -*)
+            sde::howto::brain_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            sde::howto::brain_usage "Unexpected argument \"$1\""
+         ;;
+      esac
+      shift
+   done
+
+   us="$(printf '\037')"
+
+   if [ -z "${OPTION_SOURCE}" ] && [ -d "asset/howto" ]
+   then
+      OPTION_SOURCE="asset/howto"
+   fi
+
+   if [ ! -z "${OPTION_SOURCE}" ]
+   then
+      MULLE_SDE_HOWTO_ROOTS="${OPTION_SOURCE}"
+   fi
+
+   sde::howto::r_collect_bundle_entries
+   entries="${RVAL}"
+
+   if [ -z "${entries}" ]
+   then
+      fail "No howtos found to emit"
+   fi
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+      filepath="${line##*;}"
+      case "${filepath}" in
+         .mulle/var/howto/brains/*|*/.mulle/var/howto/brains/*)
+            continue
+         ;;
+      esac
+
+      sde::howto::r_howto_meta "${filepath}" "updated"
+      updated="${RVAL}"
+      if [ -z "${updated}" ]
+      then
+         sde::howto::r_howto_meta "${filepath}" "date"
+         updated="${RVAL}"
+      fi
+      if [ ! -z "${updated}" ]
+      then
+         if [ -z "${max_updated}" ] || [ "${updated}" \> "${max_updated}" ]
+         then
+            max_updated="${updated}"
+         fi
+      fi
+
+      role="${line%%;*}"
+      line="${line#*;}"
+      topic="${line%%;*}"
+      key="${role};${topic}"
+      if ! find_line "${bundles}" "${key}"
+      then
+         r_add_line "${bundles}" "${key}"
+         bundles="${RVAL}"
+      fi
+   done <<EOF
+${entries}
+EOF
+
+   bundles="$(printf "%s\n" "${bundles}" | LC_ALL=C sort)"
+
+   while IFS= read -r bundle
+   do
+      [ -z "${bundle}" ] && continue
+
+      bundle_role="${bundle%%;*}"
+      bundle_topic="${bundle#*;}"
+
+      map=""
+      while IFS= read -r entry
+      do
+         [ -z "${entry}" ] && continue
+         role="${entry%%;*}"
+         entry="${entry#*;}"
+         topic="${entry%%;*}"
+         [ "${role};${topic}" = "${bundle}" ] || continue
+         entry="${entry#*;}"
+         entry_member="${entry%%;*}"
+         entry_filepath="${entry#*;}"
+         case "${entry_filepath}" in
+            .mulle/var/howto/brains/*|*/.mulle/var/howto/brains/*)
+               continue
+            ;;
+         esac
+         r_add_line "${map}" "${entry_member};${entry_filepath}"
+         map="${RVAL}"
+      done <<EOF
+${entries}
+EOF
+
+      sde::howto::r_order_bundle_map "${map}"
+      ordered="${RVAL}"
+
+      indexfile=""
+      while IFS= read -r entry
+      do
+         [ -z "${entry}" ] && continue
+         entry_member="${entry%%;*}"
+         entry_filepath="${entry#*;}"
+         [ -z "${indexfile}" ] && indexfile="${entry_filepath}"
+         if [ "${entry_member}" = 'index' ]
+         then
+            indexfile="${entry_filepath}"
+            break
+         fi
+      done <<EOF
+${ordered}
+EOF
+
+      [ -z "${indexfile}" ] && continue
+
+      if [ "${OPTION_INCLUDE_DEPRECATED}" != 'YES' ] && \
+         sde::howto::r_howto_is_deprecated "${indexfile}"
+      then
+         continue
+      fi
+
+      sde::howto::r_howto_title "${indexfile}"
+      title="${RVAL}"
+      [ -z "${title}" ] && title="${bundle_topic}"
+
+      sde::howto::r_howto_summary "${indexfile}"
+      summary="${RVAL}"
+      [ -z "${summary}" ] && summary="${title}"
+
+      sde::howto::r_collect_bundle_keywords "${ordered}"
+      keywords="${RVAL}"
+      if [ -n "${keywords}" ]
+      then
+         brain_keywords="${brain_keywords}${brain_keywords:+, }${keywords}"
+      fi
+
+      sde::howto::r_howto_meta "${indexfile}" "updated"
+      updated="${RVAL}"
+      if [ -z "${updated}" ]
+      then
+         sde::howto::r_howto_meta "${indexfile}" "date"
+         updated="${RVAL}"
+      fi
+
+      members=""
+      while IFS= read -r entry
+      do
+         [ -z "${entry}" ] && continue
+         entry_member="${entry%%;*}"
+         entry_filepath="${entry#*;}"
+         [ "${entry_member}" = 'index' ] && continue
+         if [ "${OPTION_INCLUDE_DEPRECATED}" != 'YES' ] && \
+            sde::howto::r_howto_is_deprecated "${entry_filepath}"
+         then
+            continue
+         fi
+         r_comma_concat "${members}" "${entry_member}"
+         members="${RVAL}"
+      done <<EOF
+${ordered}
+EOF
+
+      sde::howto::r_table_cell "${title}"
+      cell_title="${RVAL}"
+      sde::howto::r_table_cell "${summary}"
+      cell_summary="${RVAL}"
+      sde::howto::r_table_cell "${members}"
+      cell_members="${RVAL}"
+      sde::howto::r_table_cell "${keywords}"
+      cell_tags="${RVAL}"
+
+      r_add_line "${rows}" "${bundle_role}/${bundle_topic}${us}${cell_title}${us}${cell_summary}${us}${cell_members}${us}${updated}${us}${cell_tags}"
+      rows="${RVAL}"
+      count=$((count + 1))
+   done <<EOF
+${bundles}
+EOF
+
+   if [ ${count} -eq 0 ]
+   then
+      fail "No howtos found to emit"
+   fi
+
+   name="${OPTION_NAME}"
+   if [ -z "${name}" ]
+   then
+      name="${PROJECT_NAME:-}"
+   fi
+   if [ -z "${name}" ]
+   then
+      r_basename "$(pwd -P)"
+      name="${RVAL}"
+   fi
+   name="$(printf '%s' "${name}" | sed 's/[^A-Za-z0-9._-]/-/g')"
+   [ -z "${name}" ] && name="brain"
+
+   summary="${OPTION_SUMMARY}"
+   if [ -z "${summary}" ]
+   then
+      if [ -f "asset/howto/index.md" ]
+      then
+         sde::howto::r_howto_summary "asset/howto/index.md"
+         summary="${RVAL}"
+      elif [ -f ".mulle/etc/howto/index.md" ]
+      then
+         sde::howto::r_howto_summary ".mulle/etc/howto/index.md"
+         summary="${RVAL}"
+      fi
+   fi
+   if [ -z "${summary}" ]
+   then
+      summary="Howto corpus for ${name}."
+   fi
+   if [ ! -z "${OPTION_OUT_OF_SCOPE}" ]
+   then
+      summary="${summary} Out of scope: ${OPTION_OUT_OF_SCOPE}."
+   fi
+   summary="$(printf '%s' "${summary}" | tr '\n\r' '  ')"
+
+   base_url="${OPTION_BASE_URL}"
+   if [ -z "${base_url}" ]
+   then
+      sde::howto::r_collect_howto_roots
+      roots="${RVAL}"
+      first_root=""
+      for root in ${roots}
+      do
+         case "${root}" in
+            .mulle/var/howto/brains/*|*/.mulle/var/howto/brains/*)
+               continue
+            ;;
+         esac
+         first_root="${root}"
+         break
+      done
+      if [ -z "${first_root}" ]
+      then
+         first_root="."
+      fi
+      case "${first_root}" in
+         /*)
+            base_url="file://${first_root}/"
+         ;;
+         *)
+            base_url="file://$(pwd -P)/${first_root}/"
+         ;;
+      esac
+   fi
+   case "${base_url}" in
+      */)
+      ;;
+      *)
+         base_url="${base_url}/"
+      ;;
+   esac
+
+   [ -z "${max_updated}" ] && max_updated="$(date -u +%Y-%m-%d)"
+
+   if [ -n "${brain_keywords}" ]
+   then
+      tags="$(printf '%s\n' "${brain_keywords}" \
+         | tr ' ,' '\n' \
+         | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
+         | sed '/^$/d' \
+         | LC_ALL=C sort -u \
+         | paste -sd, -)"
+      tags="${tags//,/, }"
+   fi
+
+   outdir="${OPTION_OUTPUT}"
+   mkdir_if_missing "${outdir}" || fail "Could not create '${outdir}'"
+
+   brain_file="${outdir}/BRAIN.md"
+   toc_file="${outdir}/TOC.md"
+
+   if [ "${OPTION_TOC_ONLY}" != 'YES' ]
+   then
+      {
+         printf '%s\n' '---'
+         printf 'x-brain-manifest: 1\n'
+         printf 'brain: %s\n' "${name}"
+         printf 'summary: %s\n' "${summary}"
+         printf 'updated: %s\n' "${max_updated}"
+         printf 'base_url: %s\n' "${base_url}"
+         printf 'toc: TOC.md\n'
+         printf 'id_scheme: role/topic[/member]\n'
+         if [ -n "${tags}" ]
+         then
+            printf 'tags: %s\n' "${tags}"
+         fi
+         printf '%s\n' '---'
+         printf '# %s\n\n' "${name}"
+         printf '%s\n' "${summary}"
+      } > "${brain_file}.tmp" || fail "Could not write '${brain_file}'"
+   fi
+
+   {
+      printf '# Table of contents\n\n'
+      printf '| ID | Title | What it covers | Members | Updated | Tags |\n'
+      printf '|---|---|---|---|---|---|\n'
+
+      rows="$(printf "%s\n" "${rows}" | LC_ALL=C sort)"
+      while IFS="${us}" read -r row_id row_title row_summary row_members row_updated row_tags
+      do
+         [ -z "${row_id}" ] && continue
+         printf '| %s | %s | %s | %s | %s | %s |\n' \
+            "${row_id}" "${row_title}" "${row_summary}" "${row_members}" "${row_updated}" "${row_tags}"
+      done <<EOF
+${rows}
+EOF
+   } > "${toc_file}.tmp" || fail "Could not write '${toc_file}'"
+
+   if [ "${OPTION_TOC_ONLY}" != 'YES' ]
+   then
+      exekutor mv -f "${brain_file}.tmp" "${brain_file}" || fail "Could not write '${brain_file}'"
+   fi
+   exekutor mv -f "${toc_file}.tmp" "${toc_file}" || fail "Could not write '${toc_file}'"
+
+   if [ "${OPTION_TOC_ONLY}" = 'YES' ]
+   then
+      log_info "Wrote ${toc_file} (${count} bundle(s))"
+   else
+      log_info "Wrote ${brain_file} and ${toc_file} (${count} bundle(s))"
+   fi
+}
+
+
+sde::howto::toc()
+{
+   log_entry "sde::howto::toc" "$@"
+
+   sde::howto::brain --toc-only "$@"
+}
+
+sde::howto::r_sourcetree_fingerprint()
+{
+   log_entry "sde::howto::r_sourcetree_fingerprint" "$@"
+
+   local dblist
+   local format
+   local list
+   local nl
+   local output
+   local sourcetree
+   local tab
+
+   sourcetree="${MULLE_SOURCETREE:-mulle-sourcetree}"
+   command -v "${sourcetree}" >/dev/null 2>&1 || return 1
+
+   tab="$(printf '\t')"
+   nl=$'\n'
+   format="%a${tab}%u!${tab}%t!${tab}%b!${nl}"
+   dblist="$("${sourcetree}" dblist \
+                        --output-no-header \
+                        --output-no-column \
+                        --format "${format}" 2>/dev/null)" || dblist=""
+   list="$("${sourcetree}" list \
+                        --output-format raw \
+                        --output-no-header \
+                        --format "${format}" 2>/dev/null)" || list=""
+   output="${dblist}${nl}${list}"
+   [ -z "${output}" ] && return 1
+
+   r_fnv1a_32 "${MULLE_SOURCETREE_CONFIG_NAME:-}:${MULLE_FETCH_SEARCH_PATH:-}:${output}"
+}
+
+
+sde::howto::r_sync_state_file()
+{
+   log_entry "sde::howto::r_sync_state_file" "$@"
+
+   [ -z "${MULLE_SDE_VAR_DIR}" ] && return 1
+
+   RVAL="${MULLE_SDE_VAR_DIR}/howto/sourcetree.fingerprint"
+}
+
+
+sde::howto::r_has_pending_subscriptions()
+{
+   local file
+   local store
+
+   store="${MULLE_BRAIN_HOME:-${HOME}/.mulle/etc/howto/brains}"
+   file="${store}/PENDING.tsv"
+
+   [ -s "${file}" ] || return 1
+   grep -q -v '^[[:space:]]*\(#\|$\)' "${file}" 2>/dev/null
+}
+
+
+sde::howto::ensure_dependencies_synced()
+{
+   log_entry "sde::howto::ensure_dependencies_synced" "$@"
+
+   local executable
+   local fingerprint
+   local statefile
+   local stored
+
+   [ "${MULLE_SDE_NO_HOWTO_SYNC:-}" = 'YES' ] && return 0
+   [ "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" = 'YES' ] && return 0
+
+   if ! sde::howto::r_sourcetree_fingerprint
+   then
+      fingerprint="nosourcetree"
+   else
+      fingerprint="${RVAL}"
+   fi
+
+   if sde::howto::r_sync_state_file
+   then
+      statefile="${RVAL}"
+      if [ -f "${statefile}" ] && ! sde::howto::r_has_pending_subscriptions
+      then
+         stored="$(cat "${statefile}" 2>/dev/null)"
+         [ "${stored}" = "${fingerprint}" ] && return 0
+      fi
+   else
+      statefile=""
+   fi
+
+   sde::howto::r_mulle_howto || return 0
+   executable="${RVAL}"
+
+   log_info "Synchronizing howto subscriptions with sourcetree..."
+   if ! exekutor "${executable}" sync >&2
+   then
+      log_verbose "Could not synchronize howto subscriptions"
+      return 0
+   fi
+   log_info "Howto subscriptions synchronized"
+
+   [ -z "${statefile}" ] && return 0
+
+   mkdir_if_missing "${statefile%/*}" >/dev/null 2>&1 || return 0
+   redirect_exekutor "${statefile}" printf '%s\n' "${fingerprint}" || return 0
+}
+
+
+sde::howto::defer_extension_brains()
+{
+   local extension
+   local extension_file
+   local extension_name
+   local type
+   local vendor
+
+   extension_file="${MULLE_SDE_SHARE_DIR}/extension"
+   [ -f "${extension_file}" ] || return 0
+
+   include "sde::init"
+   include "sde::extension"
+
+   while IFS=';' read -r extension type
+   do
+      case "${extension}" in
+         ''|'#'*)
+            continue
+         ;;
+      esac
+
+      vendor="${extension%%/*}"
+      extension_name="${extension#*/}"
+
+      [ "${vendor}" = "${extension}" ] && continue
+
+      if sde::extension::r_find "${vendor}" "${extension_name}"
+      then
+         sde::init::subscribe_extension_brain "${RVAL}"
+      fi
+   done < "${extension_file}"
+}
+
+
+sde::howto::run_mulle_howto()
+{
+   local executable
+
+   if ! sde::howto::r_mulle_howto
+   then
+      fail "mulle-howto is not installed or not in PATH"
+   fi
+
+   executable="${RVAL}"
+   exekutor "${executable}" "$@"
 }
 
 
@@ -3117,6 +6975,15 @@ sde::howto::main()
    fi
 
    case "${cmd:-list}" in
+      'help'|'brain'|'manifest'|'toc'|'subscribe'|'add'|'unsubscribe'|'remove'|'refresh'|'update'|'sync'|'store-dir'|'store-root')
+      ;;
+
+      *)
+         sde::howto::ensure_dependencies_synced
+      ;;
+   esac
+
+   case "${cmd:-list}" in
       'help')
          sde::howto::usage
       ;;
@@ -3145,16 +7012,61 @@ sde::howto::main()
          sde::howto::load "$@"
       ;;
 
+      'export')
+         sde::howto::export "$@"
+      ;;
+
+      'brain'|'manifest')
+         sde::howto::brain "$@"
+      ;;
+
+      'toc')
+         sde::howto::toc "$@"
+      ;;
+
+      'subscriptions'|'brains')
+         sde::howto::run_mulle_howto subscriptions "$@"
+      ;;
+
+      'subscribe'|'add')
+         sde::howto::run_mulle_howto subscribe "$@"
+      ;;
+
+      'unsubscribe'|'remove')
+         sde::howto::run_mulle_howto unsubscribe "$@"
+      ;;
+
+      'refresh'|'update')
+         sde::howto::run_mulle_howto refresh "$@"
+      ;;
+
+      'sync')
+         sde::howto::defer_extension_brains
+         sde::howto::run_mulle_howto sync "$@"
+      ;;
+
+      'store-dir'|'store-root')
+         sde::howto::run_mulle_howto store-dir
+      ;;
+
       'keywords')
          sde::howto::keywords "$@"
       ;;
-      
+
       'grep')
          sde::howto::grep "$@"
       ;;
-      
-      'apropos'|'search')
+
+      'ask')
+         sde::howto::ask "$@"
+      ;;
+
+      'apropos')
          sde::howto::apropos "$@"
+      ;;
+
+      'search')
+         sde::howto::search "$@"
       ;;
 
       *)

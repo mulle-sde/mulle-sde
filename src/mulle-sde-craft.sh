@@ -70,6 +70,7 @@ Options:
    --cppcheck              : run cppcheck after crafting the project
    --from <domain>         : clean specific depenency before crafting (s.a)
    --platform <name>       : craft for this platform
+   --reflect               : reflect before crafting (default, see --no-reflect)
    --run                   : attempt to run produced executable
    --sdk <name>            : craft with this sdk
    --serial                : compile one file at a time
@@ -779,14 +780,26 @@ sde::craft::check_usage()
 
    cat <<EOF >&2
 Usage:
-   ${MULLE_USAGE_NAME} check
+   ${MULLE_USAGE_NAME} check [options]
 
    Configure and compile the project sources with -fsyntax-only, without
    linking. This is a fast syntax and type check after edits. It is also
    available as \`${MULLE_USAGE_NAME} craft --check\`.
 
+   By default the native platform is checked, if it is an enabled platform.
+   Use --platform to check a cross platform instead.
+
+   Use \`${MULLE_USAGE_NAME} recheck\` to clean tidy before checking.
+
 Options:
    -h                      : show this usage
+   -c|--clean              : clean project before checking
+   -a|-C|--all|--clean-all : clean all before checking
+   -g|--clean-gravetidy    : clean gravetidy before checking
+   --tidy                  : clean tidy before checking
+   --clean-domain <domain> : clean this domain before checking
+   --no-clean              : do not clean before checking
+   --platform <name>       : check for this platform (default: native)
 EOF
    exit 1
 }
@@ -800,18 +813,67 @@ sde::craft::check()
 {
    log_entry "sde::craft::check" "$@"
 
-   if [ "$#" -ne 0 ]
-   then
+   local OPTION_CLEAN='NO'
+   local OPTION_PLATFORM=""
+
+   while [ $# -ne 0 ]
+   do
+      if options_technical_flags "$1"
+      then
+         shift
+         continue
+      fi
+
       case "$1" in
          -h|--help|help)
             sde::craft::check_usage
          ;;
 
+         -c|--clean)
+            OPTION_CLEAN='YES'
+         ;;
+
+         -a|-C|--all|--clean-all)
+            OPTION_CLEAN='ALL'
+         ;;
+
+         --clean-domain|--from)
+            [ $# -eq 1 ] && sde::craft::check_usage "Missing argument to \"$1\""
+            shift
+
+            OPTION_CLEAN="$1"
+         ;;
+
+         --tidy)
+            OPTION_CLEAN='TIDY'
+         ;;
+
+         -g|--clean-gravetidy|--gravetidy)
+            OPTION_CLEAN='GRAVETIDY'
+         ;;
+
+         --no-clean)
+            OPTION_CLEAN='NO'
+         ;;
+
+         --platform)
+            [ $# -eq 1 ] && sde::craft::check_usage "Missing argument to \"$1\""
+            shift
+
+            OPTION_PLATFORM="$1"
+         ;;
+
          -*)
             sde::craft::check_usage "Unknown option \"$1\""
          ;;
+
+         *)
+            sde::craft::check_usage "Unknown argument \"$1\""
+         ;;
       esac
-   fi
+
+      shift
+   done
 
    local dependency_dir
 
@@ -822,11 +884,46 @@ sde::craft::check()
       sde::craft::main craftorder || return 1
    fi
 
-   exekutor "${MULLE_CRAFT:-mulle-craft}" \
-               ${MULLE_TECHNICAL_FLAGS} \
-               --no-motd \
-            project \
-               --syntax-check
+   if [ "${OPTION_CLEAN}" != 'NO' ]
+   then
+      sde::craft::perform_clean_if_needed 0 "${OPTION_CLEAN}"
+   fi
+
+   local platform
+
+   platform="${OPTION_PLATFORM}"
+   if [ -z "${platform}" ]
+   then
+      include "sde::platform"
+
+      #
+      # The fast check is a native developer tool. Select the native platform
+      # explicitly, so that an enabled cross platform at the end of
+      # MULLE_CRAFT_PLATFORMS does not hijack the check. If the native
+      # platform is not enabled, leave the choice to mulle-craft.
+      #
+      if [ -z "${MULLE_CRAFT_PLATFORMS}" ] ||
+         sde::platform::r_matching_token "${MULLE_CRAFT_PLATFORMS}" "${MULLE_UNAME}"
+      then
+         platform="${MULLE_UNAME}"
+      fi
+   fi
+
+   if [ ! -z "${platform}" ]
+   then
+      exekutor "${MULLE_CRAFT:-mulle-craft}" \
+                  ${MULLE_TECHNICAL_FLAGS} \
+                  --no-motd \
+                  --platform "${platform}" \
+               project \
+                  --syntax-check
+   else
+      exekutor "${MULLE_CRAFT:-mulle-craft}" \
+                  ${MULLE_TECHNICAL_FLAGS} \
+                  --no-motd \
+               project \
+                  --syntax-check
+   fi
 }
 
 
@@ -838,6 +935,7 @@ sde::craft::main()
    local OPTION_MOTD='YES'
    local OPTION_RUN='NO'
    local OPTION_TEST='NO'
+   local OPTION_CHECK='NO'
    local OPTION_CLEAN='DEFAULT'
    local OPTION_SYNCFLAGS=""
    local OPTION_ANALYZE=""
@@ -948,8 +1046,7 @@ sde::craft::main()
          ;;
 
          --check|--syntax-only)
-            sde::craft::check
-            return $?
+            OPTION_CHECK='YES'
          ;;
 
          --dump-env)
@@ -963,7 +1060,11 @@ sde::craft::main()
             OPTION_MOTD='NO'
          ;;
 
-         -q|--quick|no-update|no-reflect)
+         --reflect)
+            OPTION_REFLECT='YES'
+         ;;
+
+         -q|--quick|no-update|no-reflect|--no-reflect)
             OPTION_REFLECT='NO'
          ;;
 
@@ -998,6 +1099,17 @@ sde::craft::main()
       esac
       shift
    done
+
+   if [ "${OPTION_CHECK}" = 'YES' ]
+   then
+      if [ ! -z "${OPTION_PLATFORM}" ]
+      then
+         sde::craft::check --platform "${OPTION_PLATFORM}"
+      else
+         sde::craft::check
+      fi
+      return $?
+   fi
 
    local target
 
@@ -1411,6 +1523,22 @@ ${C_INFO}You may need to make multiple clean all/craft cycles to pick them all u
    log_fluff "Craft ${C_RESET_BOLD}${target}${C_FLUFF} of project ${C_MAGENTA}${C_BOLD}${PROJECT_NAME}"
 
    r_concat "${arguments}" "${project_arguments}"
+   project_arguments="${RVAL}"
+
+   #
+   # The project craft is allowed to regenerate reflection artifacts
+   # (objc-deps.inc) in cmake. Dependencies (craftorder) must not, as they
+   # would clobber the (possibly symlinked) source tree. So only the project
+   # craft gets the flag. It is passed as YES *or* NO explicitly, because a
+   # cmake -D is cached: a later --no-reflect must be able to turn it off
+   # again in the same kitchen.
+   #
+   if [ "${OPTION_REFLECT}" = 'NO' ]
+   then
+      r_concat "${project_arguments}" "'-DMULLE_REFLECT=NO'"
+   else
+      r_concat "${project_arguments}" "'-DMULLE_REFLECT=YES'"
+   fi
    project_arguments="${RVAL}"
 
    r_concat "${arguments}" "${craftorder_arguments}"

@@ -1,0 +1,246 @@
+#! /bin/sh
+#
+# howto ask sends one question plus the subscribed howtos to mulle-ai.
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:   ${actual}"
+      ;;
+   esac
+}
+
+
+expect_line()
+{
+   local expected="$1"
+   local actual="$2"
+   local description="$3"
+
+   if ! printf '%s\n' "${actual}" | grep -qxF -- "${expected}"
+   then
+      fail "${description}
+Expected line: ${expected}
+Actual:
+${actual}"
+   fi
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   MULLE_SDE_NO_HOWTO_SYNC=YES
+   export MULLE_SDE_NO_HOWTO_SYNC
+
+   unset MULLE_AI_MODEL
+   unset MULLE_SDE_HOWTO_AI_PROVIDER
+   unset OLLAMA_MODEL
+   unset SDE_HOWTO_BRAIN_ROOT
+   unset MULLE_BRAIN_HOME
+
+   local argsfile
+   local directory
+   local home
+   local output
+   local project
+   local stdinfile
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   project="${directory}/project"
+   argsfile="${directory}/mulle-ai.args"
+   stdinfile="${directory}/mulle-ai.stdin"
+   home="${directory}/home"
+
+   export HOME="${home}"
+
+   mkdir -p "${directory}/bin" "${home}" || exit 1
+
+   cat > "${directory}/bin/mulle-ai" <<'SCRIPT'
+#! /bin/sh
+printf '%s\n' "$@" > "${FAKE_MULLE_AI_ARGS}"
+cat > "${FAKE_MULLE_AI_STDIN}"
+SCRIPT
+   chmod +x "${directory}/bin/mulle-ai"
+
+   PATH="${directory}/bin:${PATH}"
+   MULLE_SDE_HOWTO_AI="${directory}/bin/mulle-ai"
+   FAKE_MULLE_AI_ARGS="${argsfile}"
+   FAKE_MULLE_AI_STDIN="${stdinfile}"
+   export PATH MULLE_SDE_HOWTO_AI FAKE_MULLE_AI_ARGS FAKE_MULLE_AI_STDIN
+
+   run_mulle_sde -s init \
+                    --no-post-init \
+                    -d "${project}" \
+                    --project-name "AskProject" \
+                    --style mulle/wild \
+                    none \
+   || fail "init failed"
+
+   MULLE_BRAIN_HOME="${home}/.mulle/etc/howto/brains"
+   export MULLE_BRAIN_HOME
+
+   mkdir -p "${MULLE_BRAIN_HOME}/test/howto" || exit 1
+   cat > "${MULLE_BRAIN_HOME}/test/howto/demo.md" <<'HOWTO'
+---
+title: Ask demo
+keywords: [ask, demo]
+---
+This is the demo howto.
+HOWTO
+
+   output="`run_mulle_sde howto help 2>&1`" || :
+   expect_match "Additional mulle-sde commands: apropos, ask" "${output}" \
+      "howto help should list the mulle-ai asker"
+
+   output="`run_mulle_sde howto ask --help 2>&1`" || :
+   expect_match "MULLE_SDE_HOWTO_AI" "${output}" \
+      "howto ask help should mention MULLE_SDE_HOWTO_AI"
+   expect_match "openrouter" "${output}" \
+      "howto ask help should mention the openrouter provider"
+   expect_match "local" "${output}" \
+      "howto ask help should mention the local provider"
+
+   if output="`cd "${project}" && run_mulle_sde howto ask \
+      --provider opencode \
+      "How do I add a dependency?" 2>&1`"
+   then
+      fail "howto ask should reject the agentic opencode provider:
+${output}"
+   fi
+   expect_match "agentic CLI" "${output}" \
+      "agentic providers should be rejected"
+
+   if output="`cd "${project}" && run_mulle_sde howto ask --local \
+      "How do I add a dependency?" 2>&1`"
+   then
+      fail "howto ask should require a local model:
+${output}"
+   fi
+   expect_match "needs --model" "${output}" \
+      "local provider should explain how to choose a model"
+
+   output="`cd "${project}" && run_mulle_sde howto ask \
+      "How do I add a dependency?" 2>&1`" \
+      || fail "howto ask failed:
+${output}"
+
+   output="`cat "${argsfile}"`"
+   expect_line "--provider" "${output}" "ask should choose a provider"
+   expect_line "openrouter" "${output}" "ask should default to openrouter"
+   expect_line "--no-src" "${output}" "ask should not inject script sources"
+   expect_line "--search-path" "${output}" "ask should isolate prompt search"
+   expect_line "--model" "${output}" "ask should choose a model"
+   expect_line "openrouter/auto" "${output}" "ask should default to openrouter/auto"
+   expect_line "--attach" "${output}" "ask should attach howto context"
+   expect_line "${MULLE_BRAIN_HOME}/test/howto/demo.md" "${output}" \
+      "ask should attach the subscribed howto"
+   expect_line "-" "${output}" "ask should read the prompt from stdin"
+
+   output="`cat "${stdinfile}"`"
+   expect_match "How do I add a dependency?" "${output}" \
+      "ask should pass the question to mulle-ai"
+   expect_match "Do not run commands" "${output}" \
+      "ask should tell the model not to run commands"
+
+   output="`cd "${project}" && run_mulle_sde howto ask \
+      --local \
+      --model gemma3:4b \
+      --url http://127.0.0.1:11434 \
+      "Where is testing documented?" 2>&1`" \
+      || fail "howto ask with local options failed:
+${output}"
+
+   output="`cat "${argsfile}"`"
+   expect_line "local" "${output}" "ask should honor --local"
+   expect_line "gemma3:4b" "${output}" "ask should honor --model"
+   expect_line "http://127.0.0.1:11434" "${output}" "ask should honor --url"
+
+   output="`printf '%s\n' "How do I debug a hang?" | \
+      ( cd "${project}" && run_mulle_sde howto ask \
+           --local --model gemma3:4b ) 2>&1`" \
+      || fail "howto ask from stdin failed:
+${output}"
+
+   output="`cat "${stdinfile}"`"
+   expect_match "How do I debug a hang?" "${output}" \
+      "ask should read the question from stdin"
+
+   if output="`( MULLE_SDE_HOWTO_AI="${directory}/bin/no-such"; \
+      cd "${project}" && run_mulle_sde howto ask \
+      "How do I add a dependency?" ) 2>&1`"
+   then
+      fail "howto ask should fail without mulle-ai:
+${output}"
+   fi
+   expect_match "mulle-ai executable" "${output}" \
+      "missing mulle-ai should produce a clear error"
+
+   if output="`cd "${project}" && run_mulle_sde howto ask </dev/null 2>&1`"
+   then
+      fail "howto ask should reject an empty question:
+${output}"
+   fi
+   expect_match "Missing question" "${output}" \
+      "empty stdin should produce a missing-question error"
+
+   log_info "----- ALL PASSED -----"
+
+   cd /tmp
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

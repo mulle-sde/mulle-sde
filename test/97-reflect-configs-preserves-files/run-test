@@ -50,26 +50,28 @@ main()
       [ -d "cmake/reflect" ] || fail "initial reflect did not produce cmake/reflect"
       [ -d "src/reflect" ] || fail "initial reflect did not produce src/reflect"
 
-      run_mulle_sde -s config reflect-configs "config" || fail "set reflect-configs failed"
-      [ "`run_mulle_sde -s config reflect-configs`" = "config" ] \
-      || fail "config reflect-configs did not report config"
-      [ ! -d "cmake/reflect" ] || fail "switch to multi did not remove stale cmake/reflect"
-      [ ! -d "src/reflect" ] || fail "switch to multi did not remove stale src/reflect"
+      printf 'tracked helper\n' > "cmake/reflect/README.md"
+      printf 'tracked helper\n' > "src/reflect/README.md"
+      printf 'untracked helper\n' > "cmake/reflect/untracked.txt"
+      printf 'untracked helper\n' > "src/reflect/untracked.txt"
 
-      run_mulle_sde -s reflect || fail "multi reflect failed"
-      [ -d "cmake/reflect.config" ] || fail "multi reflect did not produce cmake/reflect.config"
-      [ -d "src/reflect.config" ] || fail "multi reflect did not produce src/reflect.config"
+      git init -q . || exit 1
+      git add "cmake/reflect/README.md" "src/reflect/README.md" || exit 1
+      git -c user.email=test@test -c user.name=test commit -qm "tracked reflect helpers" \
+      || exit 1
 
-      run_mulle_sde -s config reflect-configs "" || fail "set empty reflect-configs failed"
-      [ -z "`run_mulle_sde -s config reflect-configs`" ] \
-      || fail "config reflect-configs did not report empty"
-      [ ! -d "cmake/reflect.config" ] || fail "switch to legacy did not remove stale cmake/reflect.config"
-      [ ! -d "src/reflect.config" ] || fail "switch to legacy did not remove stale src/reflect.config"
+      run_mulle_sde -s config reflect-configs "config" \
+      || fail "set reflect-configs failed"
 
-      run_mulle_sde -s reflect || fail "legacy reflect failed"
-      [ -d "cmake/reflect" ] || fail "legacy reflect did not produce cmake/reflect"
-      [ -d "src/reflect" ] || fail "legacy reflect did not produce src/reflect"
-    ) || exit 1
+      [ -f "cmake/reflect/README.md" ] \
+      || fail "config reflect-configs deleted tracked cmake/reflect/README.md"
+      [ -f "src/reflect/README.md" ] \
+      || fail "config reflect-configs deleted tracked src/reflect/README.md"
+      [ -f "cmake/reflect/untracked.txt" ] \
+      || fail "config reflect-configs deleted untracked cmake/reflect/untracked.txt"
+      [ -f "src/reflect/untracked.txt" ] \
+      || fail "config reflect-configs deleted untracked src/reflect/untracked.txt"
+   ) || exit 1
 
    log_info "----- ALL PASSED -----"
 

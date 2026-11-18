@@ -1,0 +1,198 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+      ;;
+      *)
+         fail "${label}: expected \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+expect_empty()
+{
+   local label="$1"
+   local text="$2"
+
+   if [ ! -z "${text}" ]
+   then
+      fail "${label}: expected empty output, got:
+${text}"
+   fi
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+         fail "${label}: did not expect \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local etcdir
+   local extensiondir1
+   local extensiondir2
+   local output
+   local projectdir
+   local repo_dir
+   local sharedir
+
+   repo_dir="$(cd "$(dirname "$0")/../.." && pwd -P)"
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/vibecoding-mantra}"
+
+   projectdir="${directory}/project"
+   etcdir="${projectdir}/.mulle/etc/env"
+   sharedir="${projectdir}/.mulle/share/env"
+   extensiondir1="${directory}/extension1"
+   extensiondir2="${directory}/extension2"
+
+   mkdir_if_missing "${etcdir}"
+   mkdir_if_missing "${sharedir}"
+   mkdir_if_missing "${extensiondir1}"
+   mkdir_if_missing "${extensiondir2}"
+
+   . "${repo_dir}/src/mulle-sde-init.sh" || exit 1
+   . "${repo_dir}/src/mulle-sde-vibecoding-help.sh" || exit 1
+
+   printf '%s\n' '# comment' 'alpha' 'beta' > "${extensiondir1}/mantra"
+   printf '%s\n' 'beta' 'gamma' > "${extensiondir2}/mantra"
+
+   cd "${projectdir}" || exit 1
+
+   _MANTRA=""
+   sde::init::_append_to_mantra "${extensiondir1}" || exit 1
+   sde::init::_append_to_mantra "${extensiondir2}" || exit 1
+   sde::init::install_mantra "${_MANTRA}" || exit 1
+
+   output="`cat ".mulle/share/env/mantra"`"
+   [ "${output}" = 'alpha
+beta
+gamma' ] || fail "unexpected installed mantra:
+${output}"
+
+   MULLE_VIBECODING='YES'
+   MULLE_VIRTUAL_ROOT="${projectdir}"
+   unset MULLE_NO_MANTRA
+
+   output="`sde::vibecoding_help::show_mantra 2>&1`"
+   expect_contains "share mantra" "alpha" "${output}"
+   expect_contains "share mantra" "gamma" "${output}"
+
+   printf '%s\n' 'override' > "${etcdir}/mantra"
+
+   output="`sde::vibecoding_help::show_mantra 2>&1`"
+   expect_contains "etc mantra" "override" "${output}"
+
+   MULLE_VIBECODING='NO'
+
+   output="`sde::vibecoding_help::show_mantra 2>&1`"
+   expect_empty "non-vibecoding" "${output}"
+
+   MULLE_VIBECODING='YES'
+   MULLE_NO_MANTRA='YES'
+
+   output="`sde::vibecoding_help::show_mantra 2>&1`"
+   expect_empty "disabled mantra" "${output}"
+
+   unset MULLE_NO_MANTRA
+
+   printf '%s\n' \
+      '[test retest] tagged-test' \
+      '[craft] tagged-craft' \
+      '[all] tagged-all' \
+      'plain-general' > "${etcdir}/mantra"
+
+   output="`sde::vibecoding_help::show_mantra test 2>&1`"
+   expect_contains "tagged test" "tagged-test" "${output}"
+   expect_contains "tagged all" "tagged-all" "${output}"
+   expect_not_contains "tagged craft hidden" "tagged-craft" "${output}"
+   expect_not_contains "plain general hidden" "plain-general" "${output}"
+
+   output="`sde::vibecoding_help::show_mantra craft 2>&1`"
+   expect_contains "tagged craft" "tagged-craft" "${output}"
+   expect_contains "tagged all" "tagged-all" "${output}"
+   expect_not_contains "tagged test hidden" "tagged-test" "${output}"
+
+   output="`sde::vibecoding_help::show_mantra dependency 2>&1`"
+   expect_contains "tagged all only" "tagged-all" "${output}"
+   expect_not_contains "tagged test hidden" "tagged-test" "${output}"
+   expect_not_contains "tagged craft hidden" "tagged-craft" "${output}"
+
+   output="`sde::vibecoding_help::show_mantra 2>&1`"
+   expect_contains "unfiltered tagged test" "tagged-test" "${output}"
+   expect_contains "unfiltered plain" "plain-general" "${output}"
+
+   printf '%s\n' \
+      'Problems with tests ? run test' \
+      'Problems with staleness ? run verify' > "${etcdir}/mantra"
+
+   output="`sde::vibecoding_help::show_mantra test 2>&1`"
+   expect_contains "legacy test" "Problems with tests" "${output}"
+   expect_not_contains "legacy staleness hidden" "Problems with staleness" "${output}"
+
+   output="`sde::vibecoding_help::show_mantra verify 2>&1`"
+   expect_contains "legacy verify" "Problems with staleness" "${output}"
+   expect_not_contains "legacy test hidden" "Problems with tests" "${output}"
+
+   output="`sde::vibecoding_help::show_mantra craft 2>&1`"
+   expect_empty "legacy craft has no match" "${output}"
+
+   MULLE_NO_MANTRA='YES'
+   output="`sde::vibecoding_help::show_mantra test 2>&1`"
+   expect_empty "disabled tagged mantra" "${output}"
+   unset MULLE_NO_MANTRA
+
+   MULLE_VIBECODING='NO'
+   output="`sde::vibecoding_help::show_mantra test 2>&1`"
+   expect_empty "non-vibecoding tagged" "${output}"
+   MULLE_VIBECODING='YES'
+
+   sde::init::install_mantra "" || exit 1
+
+   if [ -f ".mulle/share/env/mantra" ]
+   then
+      fail "empty mantra did not remove .mulle/share/env/mantra"
+   fi
+
+   log_info "----- ALL PASSED -----"
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+main "$@"

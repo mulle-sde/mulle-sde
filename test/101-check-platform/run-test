@@ -1,0 +1,144 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+TEST_DIR="`dirname "$0"`"
+PROJECT_DIR="$( cd "${TEST_DIR}/../.." ; pwd -P)"
+
+. "${PROJECT_DIR}/src/mulle-sde-platform.sh" || exit 1
+. "${PROJECT_DIR}/src/mulle-sde-craft.sh" || exit 1
+
+
+expect_platform()
+{
+   local platform="$1"
+
+   grep -F -- "--platform ${platform}" "${CHECK_CRAFT_LOG}" >/dev/null \
+      || fail "check did not target platform \"${platform}\":
+`cat "${CHECK_CRAFT_LOG}"`"
+}
+
+
+expect_no_platform()
+{
+   if grep -F -- "--platform" "${CHECK_CRAFT_LOG}" >/dev/null
+   then
+      fail "check passed an unexpected platform:
+`cat "${CHECK_CRAFT_LOG}"`"
+   fi
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local fakebin
+   local craft_log
+   local output
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   fakebin="${directory}/bin"
+   craft_log="${directory}/mulle-craft.log"
+
+   mkdir_if_missing "${fakebin}"
+
+   cat > "${fakebin}/mulle-craft" <<'EOF'
+#! /bin/sh
+printf '%s\n' "$*" >> "${CHECK_CRAFT_LOG}"
+EOF
+   chmod +x "${fakebin}/mulle-craft"
+
+   MULLE_CRAFT="${fakebin}/mulle-craft"
+   CHECK_CRAFT_LOG="${craft_log}"
+   MULLE_UNAME="linux"
+   MULLE_TECHNICAL_FLAGS=""
+   DEPENDENCY_DIR=""
+   MULLE_CRAFT_DEPENDENCY_DIR=""
+   export MULLE_CRAFT CHECK_CRAFT_LOG MULLE_UNAME
+   export MULLE_TECHNICAL_FLAGS DEPENDENCY_DIR MULLE_CRAFT_DEPENDENCY_DIR
+
+   #
+   # An enabled native platform is checked, even if a cross platform follows
+   # it in MULLE_CRAFT_PLATFORMS.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='${MULLE_UNAME}:windows'
+   sde::craft::check || fail "check failed with native and windows enabled"
+   expect_platform "linux"
+   grep -E -- "--platform linux .*project --syntax-check" "${craft_log}" >/dev/null \
+      || fail "check did not pass --platform before the project subcommand"
+
+   #
+   # The native platform may also be last.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='windows:${MULLE_UNAME}'
+   sde::craft::check || fail "check failed with native platform last"
+   expect_platform "linux"
+
+   #
+   # An empty platform list means the native platform is implicit.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS=''
+   sde::craft::check || fail "check failed with implicit native platform"
+   expect_platform "linux"
+
+   #
+   # An explicit platform wins.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='${MULLE_UNAME}:windows'
+   sde::craft::check --platform windows \
+   || fail "check failed with explicit --platform windows"
+   expect_platform "windows"
+
+   #
+   # craft --check forwards a parsed --platform, in either option order.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='${MULLE_UNAME}:windows'
+   sde::craft::main --platform windows --check \
+   || fail "craft --check failed with explicit --platform windows"
+   expect_platform "windows"
+
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='${MULLE_UNAME}:windows'
+   sde::craft::main --check --platform windows \
+   || fail "craft --check failed with trailing --platform windows"
+   expect_platform "windows"
+
+   #
+   # If the native platform is not enabled, do not force it.
+   #
+   remove_file_if_present "${craft_log}"
+   MULLE_CRAFT_PLATFORMS='windows'
+   sde::craft::check || fail "check failed with native platform disabled"
+   expect_no_platform
+
+   #
+   # Help must document the new option.
+   #
+   output="`sde::craft::check help 2>&1`" || :
+   grep -F -- "--platform <name>" <<< "${output}" >/dev/null \
+      || fail "check help does not document --platform"
+
+   log_info "----- ALL PASSED -----"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+main "$@"

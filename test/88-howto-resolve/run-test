@@ -1,0 +1,192 @@
+#! /bin/sh
+#
+# Howto resolver: topic/member, default coder role, dependency alias.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+expect_failure_contains()
+{
+   local label="$1"
+   local rc="$2"
+   local needle="$3"
+   local text="$4"
+
+   [ ${rc} -ne 0 ] || fail "${label}: command unexpectedly succeeded"
+   expect_contains "${label}" "${needle}" "${text}"
+}
+
+
+make_note()
+{
+   local root="$1"
+   local id="$2"
+   local sentinel="$3"
+
+   mkdir -p "${root}/howto/${id%/*}"
+   cat > "${root}/howto/${id}.md" <<EOF
+---
+summary: Resolver test note.
+keywords: resolver, test
+---
+# ${id}
+
+${sentinel}
+EOF
+}
+
+
+make_brain()
+{
+   local root="$1"
+
+   mkdir -p "${root}/howto" || return 1
+   cat > "${root}/BRAIN.md" <<'EOF'
+---
+x-brain-manifest: 1
+brain: resolve
+summary: Resolver test brain.
+updated: 2026-11-11
+toc: TOC.md
+base_url: .
+---
+# resolve
+EOF
+   cat > "${root}/TOC.md" <<'EOF'
+| ID | Title | What it covers | Members | Updated | Tags |
+|---|---|---|---|---|---|
+| coder/dependencies | Dependencies | Dependency and library guidance. | | 2026-11-11 | dependency |
+| coder/game | Game | Game development guidance. | drawing-api | 2026-11-11 | game, drawing-api |
+EOF
+   make_note "${root}" coder/dependencies/index SENTINEL_DEPENDENCIES
+   make_note "${root}" coder/game/index SENTINEL_GAME_INDEX
+   make_note "${root}" coder/game/drawing-api SENTINEL_GAME_DRAWING_API
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local home
+   local output
+   local project
+   local rc
+   local store
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   home="${directory}/home"
+   project="${directory}/project"
+   store="${directory}/store"
+
+   mkdir -p "${home}" "${store}" || exit 1
+   make_brain "${store}/resolve" || fail "could not create test brain"
+
+   export HOME="${home}"
+   export MULLE_BRAIN_HOME="${store}"
+   export MULLE_SDE_NO_HOWTO_SYNC='YES'
+
+   run_mulle_sde -s init -d "${project}" none || fail "init failed"
+
+   cd "${project}" || exit 1
+
+   output="`run_mulle_sde howto show game/drawing-api 2>&1`" \
+      || fail "topic/member show failed:
+${output}"
+   expect_contains "topic/member resolves with coder role" \
+      "SENTINEL_GAME_DRAWING_API" \
+      "${output}"
+
+   output="`run_mulle_sde howto files game 2>&1`" \
+      || fail "single-argument files failed:
+${output}"
+   expect_contains "files defaults to coder" "drawing-api" "${output}"
+   expect_contains "files prints copy-paste hint" \
+      "howto show --role coder --topic game --file" \
+      "${output}"
+
+   output="`run_mulle_sde howto load game 2>&1`" \
+      || fail "single-argument load failed:
+${output}"
+   expect_contains "load defaults to coder" "SENTINEL_GAME_INDEX" "${output}"
+
+   output="`run_mulle_sde howto cat dependency 2>&1`" \
+      || fail "dependency alias failed:
+${output}"
+   expect_contains "dependency alias resolves to dependencies" \
+      "SENTINEL_DEPENDENCIES" \
+      "${output}"
+
+   output="`run_mulle_sde howto show --role debugger --topic game 2>&1`"
+   rc=$?
+   expect_failure_contains "explicit role miss is reported" \
+      "${rc}" \
+      "No howto named 'debugger/game' found" \
+      "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

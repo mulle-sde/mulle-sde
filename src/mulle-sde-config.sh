@@ -183,7 +183,8 @@ Usage:
    Set the colon-separated list of sourcetree configs to reflect. Each config
    gets its own reflect.<name> output directory. Without an argument this
    prints the current value. When empty (default), legacy single-config
-   behavior is used with no path rewriting.
+   behavior is used with no path rewriting. Existing reflect directories are
+   left in place.
 
    Example: ${MULLE_USAGE_NAME} config reflect-configs config:alt
 
@@ -786,7 +787,8 @@ sde::config::r_switch_dependency()
          log_warning "${dependency_dir#"${MULLE_USER_PWD}/"} is a symlink. Only changing the environment variable!"
       else
          fail "${dependency_dir#"${MULLE_USER_PWD}/"} is a symlink. The change could affect other projects.
-${C_INFO}Use -f to force the switch"
+${C_INFO}Use -f to force the switch:
+${C_RESET_BOLD}   ${MULLE_USAGE_NAME} -f config set ${args} \"${dependency}\" \"${name}\""
       fi
    else
       #
@@ -895,34 +897,6 @@ sde::config::print()
 }
 
 
-sde::config::cleanup_reflect_directories_for_configs()
-{
-   log_entry "sde::config::cleanup_reflect_directories_for_configs" "$@"
-
-   local configs="$1"
-   local directory
-
-   if [ -z "${configs}" ]
-   then
-      # switching to empty (legacy): remove all reflect.* dirs
-      for directory in cmake/reflect.* src/reflect.*
-      do
-         [ -d "${directory}" ] || continue
-         log_info "${C_CYAN}*${C_INFO} Remove stale ${C_RESET_BOLD}${directory}${C_INFO}"
-         rmdir_safer "${directory}"
-      done
-   else
-      # switching to multi: remove plain reflect dirs
-      for directory in cmake/reflect src/reflect
-      do
-         [ -d "${directory}" ] || continue
-         log_info "${C_CYAN}*${C_INFO} Remove stale ${C_RESET_BOLD}${directory}${C_INFO}"
-         rmdir_safer "${directory}"
-      done
-   fi
-}
-
-
 sde::config::reflect_configs()
 {
    log_entry "sde::config::reflect_configs" "$@"
@@ -1013,8 +987,6 @@ sde::config::reflect_configs()
    else
       remove_file_if_present "${markerfile}"
    fi
-
-   sde::config::cleanup_reflect_directories_for_configs "${configs}"
 }
 
 

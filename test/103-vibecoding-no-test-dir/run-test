@@ -1,0 +1,131 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+MULLE_NO_COLOR='YES'
+export MULLE_NO_COLOR
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+      ;;
+      *)
+         fail "${label}: expected \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+         fail "${label}: did not expect \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local fakebin
+   local output
+   local project_dir
+   local rc
+
+   if [ -z "${MULLE_SDE_LIBEXEC_DIR}" ]
+   then
+      project_dir="$(cd "$(dirname "$0")/../.." && pwd -P)"
+      MULLE_SDE_LIBEXEC_DIR="${project_dir}/src"
+      export MULLE_SDE_LIBEXEC_DIR
+   fi
+
+   . "${MULLE_SDE_LIBEXEC_DIR}/mulle-sde-test.sh" || exit 1
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   fakebin="${directory}/bin"
+
+   mkdir_if_missing "${fakebin}"
+   mkdir_if_missing "${directory}/project"
+
+   cat > "${fakebin}/mulle-env" <<'EOF'
+#! /bin/sh
+case "$*" in
+   *MULLE_SDE_TEST_PATH*)
+      printf '%s\n' "${FAKE_TEST_PATH:-test}"
+   ;;
+   *MULLE_VIBECODING*)
+      printf '%s\n' "${FAKE_VIBECODING:-NO}"
+   ;;
+   *)
+      exit 1
+   ;;
+esac
+EOF
+   chmod +x "${fakebin}/mulle-env"
+
+   PATH="${fakebin}:${PATH}"
+   export PATH
+
+   cd "${directory}/project" || exit 1
+
+   FAKE_VIBECODING='YES'
+   export FAKE_VIBECODING
+   unset MULLE_VIBECODING
+
+   output="`sde::test::r_test_directories "" fail 2>&1`"
+   rc=$?
+   if [ "${rc}" -eq 0 ]
+   then
+      fail "vibecoding without a test directory should fail"
+   fi
+   expect_contains "vibecoding hint" "not test-driven" "${output}"
+   expect_contains "craft hint" "mulle-sde craft" "${output}"
+   expect_contains "run hint" "mulle-sde run" "${output}"
+
+   FAKE_VIBECODING='NO'
+
+   output="`sde::test::r_test_directories "" fail 2>&1`"
+   rc=$?
+   if [ "${rc}" -eq 0 ]
+   then
+      fail "missing test directory should fail without vibecoding"
+   fi
+   expect_contains "plain error" "Test directory" "${output}"
+   expect_contains "missing directory" "is missing" "${output}"
+   expect_not_contains "no vibecoding hint" "not test-driven" "${output}"
+
+   mkdir_if_missing "test"
+   FAKE_VIBECODING='YES'
+
+   sde::test::r_test_directories "" fail || fail "existing test directory should be accepted"
+   [ "${RVAL}" = 'test' ] || fail "expected test directory, got \"${RVAL}\""
+
+   log_info "----- ALL PASSED -----"
+}
+
+
+main "$@"

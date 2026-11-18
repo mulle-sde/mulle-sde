@@ -105,6 +105,7 @@ EOF
 Environment:
    MULLE_SDE_EXTENSION_PATH      : Overrides searchpath for extensions
    MULLE_SDE_EXTENSION_BASE_PATH : Augments searchpath for extensions
+   MULLE_SDE_NO_BRAIN_SUBSCRIPTION : Set to YES to skip howto brain subscriptions
 
 EOF
 
@@ -173,6 +174,14 @@ into \"${destination#"${MULLE_USER_PWD}/"}\" ($PWD)"
 
    # need L flag since homebrew creates relative links
    exekutor cp -RLp ${flags} "${directory}" "${destination}/"
+
+   # Howtos are published as brains and subscribed, never installed as a
+   # project payload. Remove payloads copied by older extensions.
+   if [ -d ".mulle/share/sde/howto" ]
+   then
+      log_verbose "Removing legacy howto payload \".mulle/share/sde/howto\""
+      exekutor rm -rf ".mulle/share/sde/howto"
+   fi
 }
 
 
@@ -266,6 +275,199 @@ sde::init::_append_to_motd()
       r_add_line "${_MOTD}" "${text}"
       _MOTD="${RVAL}"
    fi
+}
+
+
+sde::init::_append_to_mantra()
+{
+   log_entry "sde::init::_append_to_mantra" "$@"
+
+   local extensiondir="$1"
+
+   sde::init::_check_file "${extensiondir}/mantra" || return 0
+
+   local line
+   local text
+
+   text="`LC_ALL=C grep -E -v '^#' "${extensiondir}/mantra" `"
+   if [ -z "${text}" ]
+   then
+      return 0
+   fi
+
+   .foreachline line in ${text}
+   .do
+      [ -z "${line}" ] && .continue
+
+      r_add_unique_line "${_MANTRA}" "${line}"
+      _MANTRA="${RVAL}"
+   .done
+}
+
+
+#
+# Subscribe a brain declared by an extension. The brain URL lives in
+# <extension>/brain, one URL per line. Subscription is idempotent and a
+# failure must not break installation.
+#
+sde::init::r_mulle_howto()
+{
+   local candidate
+   local executable
+   local sde
+
+   executable="${MULLE_HOWTO:-}"
+   if [ -z "${executable}" ]
+   then
+      executable="$(command -v mulle-howto 2>/dev/null)" || true
+   fi
+
+   if [ -z "${executable}" ]
+   then
+      sde="${MULLE_SDE:-${MULLE_EXECUTABLE:-}}"
+      case "${sde}" in
+         '')
+            sde="$(command -v mulle-sde 2>/dev/null)" || true
+         ;;
+
+         */*)
+         ;;
+
+         *)
+            sde="$(command -v "${sde}" 2>/dev/null)" || true
+         ;;
+      esac
+
+      case "${sde}" in
+         */*)
+            candidate="${sde%/*}/../mulle-howto/mulle-howto"
+            [ -x "${candidate}" ] && executable="${candidate}"
+         ;;
+      esac
+   fi
+
+   [ -z "${executable}" ] && return 1
+
+   RVAL="${executable}"
+}
+
+
+sde::init::subscribe_extension_brain()
+{
+   log_entry "sde::init::subscribe_extension_brain" "$@"
+
+   if [ "${MULLE_SDE_NO_BRAIN_SUBSCRIPTION:-}" = 'YES' ]
+   then
+      log_fluff "Howto brain subscription disabled by environment"
+      return 0
+   fi
+
+   local extensiondir="$1"
+   local brainfile="${extensiondir}/brain"
+   local extensionpath
+   local howto_executable
+   local line
+   local flags
+   local output
+   local repo
+   local repo_root
+   local searchpath
+
+   log_debug "Checking brain file \"${brainfile}\""
+   sde::init::_check_file "${brainfile}" || return 0
+
+   #
+   # In a developer checkout the extension lives under src/... of the kit
+   # repo. Add the repo parent to the fetch search path, so the canonical
+   # published URL can resolve to the local asset/howto tree.
+   #
+   searchpath="${MULLE_FETCH_SEARCH_PATH:-}"
+   repo_root="$(cd "${extensiondir}/../../.." 2>/dev/null && pwd -P)" || repo_root=""
+   if [ ! -z "${repo_root}" -a -f "${repo_root}/asset/howto/BRAIN.md" ]
+   then
+      r_dirname "${repo_root}"
+      searchpath="${RVAL}${searchpath:+:${searchpath}}"
+   fi
+
+   #
+   # Extension search path entries are usually <repo>/src. Add every
+   # developer-kit repo parent that carries an asset/howto brain.
+   #
+   extensionpath="${MULLE_SDE_EXTENSION_PATH:-}"
+   if [ ! -z "${MULLE_SDE_EXTENSION_BASE_PATH:-}" ]
+   then
+      extensionpath="${extensionpath:+${extensionpath}:}${MULLE_SDE_EXTENSION_BASE_PATH}"
+   fi
+
+   if [ ! -z "${extensionpath}" ]
+   then
+      .foreachpath extensionpath in ${extensionpath}
+      .do
+         repo="$(cd "${extensionpath}/.." 2>/dev/null && pwd -P)" || repo=""
+         if [ ! -z "${repo}" -a -f "${repo}/asset/howto/BRAIN.md" ]
+         then
+            r_dirname "${repo}"
+            searchpath="${RVAL}${searchpath:+:${searchpath}}"
+         fi
+      .done
+   fi
+
+   howto_executable=""
+   if sde::init::r_mulle_howto 2>/dev/null
+   then
+      howto_executable="${RVAL}"
+   fi
+
+   while IFS= read -r line || [ -n "${line}" ]
+   do
+      case "${line}" in
+         \#*)
+            continue
+         ;;
+      esac
+
+      line="$(printf '%s' "${line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+      [ -z "${line}" ] && continue
+
+      if find_line "${_HOWTO_BRAIN_URLS:-}" "${line}"
+      then
+         continue
+      fi
+
+      r_add_line "${_HOWTO_BRAIN_URLS:-}" "${line}"
+      _HOWTO_BRAIN_URLS="${RVAL}"
+
+      flags=""
+      case "${line}" in
+         file://*|/*|./*|../*)
+            flags="--allow-local"
+         ;;
+      esac
+
+      log_fluff "Deferring howto brain \"${line}\""
+
+      if [ -z "${howto_executable}" ]
+      then
+         log_warning "Could not defer howto brain \"${line}\": mulle-howto not found"
+         continue
+      fi
+
+      if ! output="$(
+         if [ ! -z "${searchpath}" ]
+         then
+            MULLE_FETCH_SEARCH_PATH="${searchpath}"
+            export MULLE_FETCH_SEARCH_PATH
+         fi
+         rexekutor "${howto_executable}" \
+                    ${MULLE_TECHNICAL_FLAGS} \
+                    subscribe --defer ${flags} "${line}" 2>&1
+      )"
+      then
+         log_warning "Could not defer howto brain \"${line}\""
+         [ ! -z "${output}" ] && log_verbose "${output}"
+      fi
+   done < "${brainfile}"
 }
 
 
@@ -1094,7 +1296,11 @@ sde::init::_copy_extension_template_files()
    arguments="write --embedded --without-template-dir --no-boring-environment"
    if [ ! -z "${onlyfilename}" ]
    then
-      r_concat "${arguments}" "--file '${onlyfilename}'"
+      local onlyfilepath
+
+      r_absolutepath "${onlyfilename}"
+      onlyfilepath="${RVAL}"
+      r_concat "${arguments}" "--file '${onlyfilepath}'"
       arguments="${RVAL}"
    fi
 
@@ -1640,6 +1846,7 @@ ${C_RESET_BOLD}${vendor}/${extname}${C_VERBOSE}${C_INFO} for project type ${C_RE
             fail "Could not copy \"${extensiondir}/env\""
 
          sde::init::_append_to_motd "${extensiondir}"
+         sde::init::_append_to_mantra "${extensiondir}"
 
 
          local executable
@@ -1875,6 +2082,8 @@ ${C_RESET_BOLD}${vendor}/${extname}${C_VERBOSE}${C_INFO} for project type ${C_RE
 #         fail "Could not copy \"${extensiondir}/etc\""
 #   fi
 
+   sde::init::subscribe_extension_brain "${extensiondir}"
+
    RVAL="${extensiondir}"
 }
 
@@ -2051,6 +2260,27 @@ sde::init::install_motd()
 
    remove_file_if_present "${motdfile}"
    redirect_exekutor "${motdfile}" printf "%s\n" "${text}"
+}
+
+
+sde::init::install_mantra()
+{
+   log_entry "sde::init::install_mantra" "$@"
+
+   local text="$1"
+
+   local mantrafilename
+
+   mantrafilename=".mulle/share/env/mantra"
+
+   remove_file_if_present "${mantrafilename}"
+
+   if [ -z "${text}" ]
+   then
+      return
+   fi
+
+   redirect_exekutor "${mantrafilename}" printf "%s\n" "${text}"
 }
 
 
@@ -2307,7 +2537,7 @@ sde::init::install_extensions()
       esac
    fi
 
-   if [ ! -z "${onlyfilename}" ]
+   if [ ! -z "${onlyfilename}" -a "${OPTION_BACKUP}" != 'NO' ]
    then
       (
          shell_enable_nullglob
@@ -2446,9 +2676,11 @@ sde::init::install_project()
    export PROJECT_ASSET_DIR
    export PROJECT_TYPE
 
+   local _MANTRA
    local _MOTD
    local _INSTALLED_EXTENSIONS
 
+   _MANTRA=""
    _MOTD=""
 
    if [ -z "${onlyfilename}" ]
@@ -2472,6 +2704,8 @@ sde::init::install_project()
    fi
 
    sde::project::save_language_variables "--no-protect"
+
+   sde::init::install_mantra "${_MANTRA}"
 
    if [ -z "${_INSTALLED_EXTENSIONS}" -a "${OPTION_UPGRADE}" != 'YES' ]
    then
@@ -2505,13 +2739,13 @@ add more with:
          # would otherwise bake in a plain-text, color-less motd).
          # So emit literal ANSI codes here rather than the session's C_*
          # variables:
-         #   C_INFO       = \033[0;36m\033[1m  (cyan bold)
-         #   C_RESET_BOLD = \033[0m\033[1m     (reset + bold)
-         #   C_RESET      = \033[0m
+         #   C_INFO       = \033[36m\033[1m      (cyan bold)
+         #   C_RESET_BOLD = \033[22;24;39m\033[1m (soft reset + bold)
+         #   C_RESET      = \033[22;24;39m       (soft reset)
          #
-         local c_info=$'\033'"[0;36m"$'\033'"[1m"
-         local c_reset_bold=$'\033'"[0m"$'\033'"[1m"
-         local c_reset=$'\033'"[0m"
+         local c_info=$'\033'"[36m"$'\033'"[1m"
+         local c_reset_bold=$'\033'"[22;24;39m"$'\033'"[1m"
+         local c_reset=$'\033'"[22;24;39m"
 
          motd="`printf "%b\n%b" \
                        "${c_info}Run external commands with ${c_reset_bold}mudo" \
@@ -2889,6 +3123,10 @@ sde::init::_run_upgrade()
 {
    log_entry "sde::init::_run_upgrade" "$@"
 
+   local _MANTRA
+
+   _MANTRA=""
+
    [ $# -ne 0 ] && sde::init::usage "Superflous arguments \"$*\""
 
    rexekutor "${MULLE_ENV:-mulle-env}" \
@@ -2994,6 +3232,8 @@ ${motd}"
       ;;
    esac
 
+   sde::init::install_mantra "${_MANTRA}"
+
 
    #
    # repair patternfiles as a "bonus" with -add option
@@ -3010,6 +3250,10 @@ ${motd}"
 sde::init::_run_upgrade_projectfile()
 {
    log_entry "sde::init::_run_upgrade_projectfile" "$@"
+
+   local _MANTRA
+
+   _MANTRA=""
 
    if [ ! -d "${MULLE_SDE_SHARE_DIR}" -a ! -d "${MULLE_SDE_SHARE_DIR}.old" ]
    then
@@ -3598,6 +3842,126 @@ sde::init::run_upgrade_projectfile()
 }
 
 
+sde::init::freshen_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} freshen <file>...
+
+   Regenerate the given project file from the installed extensions, without
+   touching any other project files. The file is looked up in the extension
+   templates (demo, demo.append, clobber, ...) for the current project type.
+
+   Use this to refresh a file like AGENTS.md after updating extensions.
+
+Examples:
+   ${MULLE_USAGE_NAME} freshen AGENTS.md
+
+EOF
+
+   exit 1
+}
+
+
+sde::init::freshen_main()
+{
+   log_entry "sde::init::freshen_main" "$@"
+
+   local files
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h*|--help|help)
+            sde::init::freshen_usage
+         ;;
+
+         -*)
+            sde::init::freshen_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            r_add_line "${files}" "$1"
+            files="${RVAL}"
+         ;;
+      esac
+
+      shift
+   done
+
+   if [ -z "${files}" ]
+   then
+      sde::init::freshen_usage "Missing file name"
+   fi
+
+   sde::init::include
+
+   OPTION_MARKS="no-env,no-init,no-share,no-sourcetree"
+   OPTION_EXTENSION_FILE=".mulle/share/sde/extension"
+   OPTION_BACKUP='NO'
+   OPTION_CLEAN='NO'
+   OPTION_REFLECT='NO'
+   OPTION_BLURB='NO'
+   OPTION_INIT_ENV='NO'
+   OPTION_POST_INIT='NO'
+   OPTION_UPGRADE='YES'
+
+   local file
+   local backupfile
+   local tmpdir
+   local i
+
+   r_make_tmp_directory || return 1
+   tmpdir="${RVAL}"
+
+   i=0
+   .foreachline file in ${files}
+   .do
+      i=$((i + 1))
+      backupfile="${tmpdir}/${i}"
+
+      if [ -f "${file}" ]
+      then
+         cp "${file}" "${backupfile}" || { rm -rf "${tmpdir}"; return 1; }
+      fi
+
+      #
+      # Remove the old file first, so that "append" templates do not
+      # append to the previous content. The backup lives outside the
+      # project and is restored on failure.
+      #
+      remove_file_if_present "${file}"
+
+      OPTION_PROJECT_FILE="${file}"
+
+      if ! sde::init::run_upgrade_projectfile
+      then
+         if [ -f "${backupfile}" ]
+         then
+            cp "${backupfile}" "${file}"
+         fi
+         rm -rf "${tmpdir}"
+         return 1
+      fi
+
+      if [ ! -f "${file}" ]
+      then
+         if [ -f "${backupfile}" ]
+         then
+            cp "${backupfile}" "${file}"
+         fi
+         rm -rf "${tmpdir}"
+         fail "No installed extension provides \"${file}\""
+      fi
+   .done
+
+   rm -rf "${tmpdir}"
+   return 0
+}
+
+
 sde::init::protect_unprotect()
 {
    log_entry "sde::init::protect_unprotect" "$@"
@@ -3734,6 +4098,7 @@ sde::init::_main()
    log_entry "sde::init::_main" "$@"
 
    local OPTION_ADD
+   local OPTION_BACKUP='YES'
    local OPTION_BLURB='YES'
    local OPTION_BUILDTOOL=""
    local OPTION_CLOBBER_ONESHOT='YES'
@@ -3841,6 +4206,10 @@ sde::init::_main()
 
          --no-clean)
             OPTION_CLEAN='NO'
+         ;;
+
+         --no-backup)
+            OPTION_BACKUP='NO'
          ;;
 
          -objc)

@@ -1,0 +1,303 @@
+#! /bin/sh
+#
+# Extension brain declarations defer a published brain during install.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+make_brain()
+{
+   local root="$1"
+   local name="${2:-test-brain}"
+   local sentinel="${3:-SENTINEL_EXTENSION_BRAIN}"
+   local demoid="${4:-coder/demo}"
+
+   mkdir -p "${root}/${demoid}"
+   cat > "${root}/BRAIN.md" <<EOF
+---
+x-brain-manifest: 1
+brain: ${name}
+summary: Test extension brain.
+updated: 2026-11-10
+toc: TOC.md
+base_url: .
+---
+# ${name}
+EOF
+   cat > "${root}/TOC.md" <<EOF
+| ID | Title | What it covers | Members | Updated | Tags |
+|---|---|---|---|---|---|
+| ${demoid} | Demo | Test extension brain. | | 2026-11-10 | demo, test |
+EOF
+   cat > "${root}/${demoid}/index.md" <<EOF
+---
+summary: Test extension brain.
+keywords: demo, test
+---
+# Demo
+
+${sentinel}
+EOF
+}
+
+
+make_extension()
+{
+   local root="$1"
+   local name="$2"
+   local brain_url="$3"
+
+   mkdir -p "${root}/${name}"
+   printf 'extra\n' > "${root}/${name}/type"
+   printf '0.0.0\n' > "${root}/${name}/version"
+   printf 'Test extension brain.\n' > "${root}/${name}/usage"
+   printf '%s\n' "${brain_url}" > "${root}/${name}/brain"
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local brain
+   local brain2
+   local extensions
+   local home
+   local output
+   local pending
+   local repo
+   local saved_searchpath
+   local subscriptions
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   brain="${directory}/brain"
+   brain2="${directory}/brain-repair"
+   extensions="${directory}/extensions"
+   home="${directory}/home"
+
+   PATH="${MULLE_SDE%/*}/../mulle-howto:${PATH}"
+   export PATH
+
+   mkdir -p "${extensions}" "${home}" || exit 1
+
+   make_brain "${brain}"
+   make_brain "${brain2}"               "repair-brain"               "SENTINEL_REPAIR_BRAIN"               "coder/repair"
+   make_extension "${extensions}/test-vendor" "howto-test" "file://${brain}/BRAIN.md"
+   make_extension "${extensions}/test-vendor" "howto-test2" "file://${brain}/BRAIN.md"
+   make_extension "${extensions}/test-vendor" "howto-repair" "file://${brain2}/BRAIN.md"
+
+   #
+   # Keep the test self-contained: the subscription store lives in the
+   # temporary HOME, and the test extension is added to the searchpath.
+   #
+   export HOME="${home}"
+
+   unset MULLE_SDE_NO_BRAIN_SUBSCRIPTION
+
+   if [ ! -z "${MULLE_SDE_EXTENSION_PATH}" ]
+   then
+      export MULLE_SDE_EXTENSION_PATH="${extensions}:${MULLE_SDE_EXTENSION_PATH}"
+   else
+      export MULLE_SDE_EXTENSION_BASE_PATH="${extensions}"
+   fi
+
+   run_mulle_sde -s init \
+                    -d "${directory}/project" \
+                    -e test-vendor/howto-test \
+                    -e test-vendor/howto-test2 \
+                    none \
+   || fail "init failed"
+
+   [ ! -d "${directory}/project/.mulle/share/sde/howto" ] \
+      || fail "howto payload was installed"
+
+   pending="${home}/.mulle/etc/howto/brains/PENDING.tsv"
+   subscriptions="${home}/.mulle/etc/howto/brains/SUBSCRIPTIONS.tsv"
+
+   [ -f "${pending}" ] || fail "pending subscription file was not created"
+
+   output="`cat "${pending}"`"
+   expect_contains "subscription was deferred" "file://${brain}/BRAIN.md" "${output}"
+
+   output="`grep -cF "file://${brain}/BRAIN.md" "${pending}"`"
+   [ "${output}" -eq 1 ] || fail "brain was deferred more than once"
+
+   cd "${directory}/project" || exit 1
+
+   #
+   # The test harness disables automatic sync by default. This test
+   # explicitly exercises deferred subscription resolution.
+   #
+   unset MULLE_SDE_NO_HOWTO_SYNC
+
+   output="`run_mulle_sde howto list --all 2>&1`" \
+      || fail "howto list failed:
+${output}"
+   expect_contains "subscribed brain is listed" "test-brain/coder/demo" "${output}"
+
+   [ -f "${subscriptions}" ] || fail "subscription file was not created"
+   output="`cat "${subscriptions}"`"
+   expect_contains "subscription was resolved" "file://${brain}/BRAIN.md" "${output}"
+
+   output="`run_mulle_sde howto show test-brain/coder/demo 2>&1`" \
+      || fail "howto show failed:
+${output}"
+   expect_contains "subscribed note is shown" "SENTINEL_EXTENSION_BRAIN" "${output}"
+
+   #
+   # A developer checkout carries asset/howto at its repo root. A published
+   # URL must resolve there, even when MULLE_FETCH_SEARCH_PATH is not set.
+   #
+   repo="${directory}/repos/test-brain"
+   make_brain "${repo}/asset/howto" \
+              "local-override-brain" \
+              "SENTINEL_LOCAL_OVERRIDE_BRAIN" \
+              "coder/local-override"
+   make_extension "${repo}/src/test-vendor" \
+                  "howto-local" \
+                  "https://raw.githubusercontent.com/test-vendor/test-brain/develop/asset/howto/BRAIN.md"
+
+   saved_searchpath="${MULLE_FETCH_SEARCH_PATH:-}"
+   unset MULLE_FETCH_SEARCH_PATH
+   export MULLE_SDE_EXTENSION_PATH="${repo}/src:${MULLE_SDE_EXTENSION_PATH}"
+
+   run_mulle_sde -s init \
+                    -d "${directory}/project2" \
+                    -e test-vendor/howto-local \
+                    none \
+   || fail "local override init failed"
+
+   MULLE_FETCH_SEARCH_PATH="${saved_searchpath}"
+
+   output="`cat "${pending}"`"
+   expect_contains "canonical URL was deferred" \
+      "https://raw.githubusercontent.com/test-vendor/test-brain/develop/asset/howto/BRAIN.md" \
+      "${output}"
+
+   output="`grep -cF "https://raw.githubusercontent.com/test-vendor/test-brain/develop/asset/howto/BRAIN.md" "${pending}"`"
+   [ "${output}" -eq 1 ] || fail "canonical brain was deferred more than once"
+
+   cd "${directory}/project2" || exit 1
+
+   output="`run_mulle_sde howto show local-override-brain/coder/local-override 2>&1`" \
+      || fail "local override howto show failed:
+${output}"
+   expect_contains "local override note is shown" \
+      "SENTINEL_LOCAL_OVERRIDE_BRAIN" \
+      "${output}"
+
+   output="`run_mulle_sde howto show local-override/coder 2>&1`" \
+      || fail "legacy howto id failed:
+${output}"
+   expect_contains "legacy reversed id is resolved" \
+      "SENTINEL_LOCAL_OVERRIDE_BRAIN" \
+      "${output}"
+
+   output="`cat "${subscriptions}"`"
+   expect_contains "canonical URL was recorded" \
+      "https://raw.githubusercontent.com/test-vendor/test-brain/develop/asset/howto/BRAIN.md" \
+      "${output}"
+
+   #
+   # Explicit sync repairs a project that was initialized with extension
+   # brain subscription disabled.
+   #
+   export MULLE_SDE_NO_BRAIN_SUBSCRIPTION='YES'
+   run_mulle_sde -s init \
+                    -d "${directory}/project3" \
+                    -e test-vendor/howto-repair \
+                    none \
+   || fail "repair init failed"
+   unset MULLE_SDE_NO_BRAIN_SUBSCRIPTION
+
+   output="`cat "${subscriptions}"`"
+   case "${output}" in
+      *"file://${brain2}/BRAIN.md"*)
+         fail "repair brain was subscribed during init"
+      ;;
+   esac
+
+   cd "${directory}/project3" || exit 1
+
+   output="`run_mulle_sde howto sync 2>&1`" \
+      || fail "repair sync failed:
+${output}"
+
+   output="`cat "${subscriptions}"`"
+   expect_contains "sync repaired extension brain" \
+      "file://${brain2}/BRAIN.md" \
+      "${output}"
+
+   output="`run_mulle_sde howto show repair-brain/coder/repair 2>&1`" \
+      || fail "repaired howto show failed:
+${output}"
+   expect_contains "repaired note is shown" \
+      "SENTINEL_REPAIR_BRAIN" \
+      "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

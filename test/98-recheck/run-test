@@ -1,0 +1,106 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:   ${actual}"
+      ;;
+   esac
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local output
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   run_mulle_sde -s init \
+                    -d "${directory}" \
+                    -m mulle-sde/c-developer \
+                    executable \
+   || fail "init failed"
+
+   (
+      cd "${directory}" || exit 1
+
+      #-----------------------------------------------------------
+      # Test: recheck is listed as a command
+      #-----------------------------------------------------------
+      output="`run_mulle_sde commands 2>&1`"
+      expect_match "recheck - clean tidy" "${output}" "commands should list recheck"
+
+      #-----------------------------------------------------------
+      # Test: recheck help mentions the tidy clean
+      #-----------------------------------------------------------
+      output="`run_mulle_sde recheck help 2>&1`" || :
+      expect_match "clean tidy" "${output}" "recheck help should mention clean tidy"
+
+      #-----------------------------------------------------------
+      # Test: check accepts clean options
+      #-----------------------------------------------------------
+      output="`run_mulle_sde check help 2>&1`" || :
+      expect_match "--tidy" "${output}" "check help should mention --tidy"
+      expect_match "--clean-all" "${output}" "check help should mention --clean-all"
+
+      #-----------------------------------------------------------
+      # Test: recheck cleans tidy before the syntax check
+      #-----------------------------------------------------------
+      output="`run_mulle_sde -n -lx recheck 2>&1`" || :
+      expect_match "tidy" "${output}" "recheck should clean tidy"
+      expect_match "project --syntax-check" "${output}" "recheck should syntax-check the project"
+
+      log_info "----- ALL PASSED -----"
+   ) || exit 1
+
+   cd /tmp
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"

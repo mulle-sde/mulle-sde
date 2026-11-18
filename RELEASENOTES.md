@@ -2,6 +2,11 @@
 
 * a new shared command allows reuse of dependency build products across repositories, reducing craft times
 * help AI to prevent common -D passing mistakes in vibecode mode
+* `mulle-sde check` now targets the native platform by default (when it is enabled) and accepts `--platform <name>`, so an enabled cross platform no longer hijacks the fast syntax check
+* new `mulle-sde dependency doctor` diagnoses duplicate and superfluous dependencies: it flags direct dependencies that are also inherited, warns when different parents define the same dependency differently, reports duplicate direct entries, and warns when a `no-share-shirk` amalgamation does not come before a regular dependency providing the same library, without changing the sourcetree
+* in vibecoding mode, `mulle-sde test` without a test directory now explains that the project is not test-driven and suggests `mulle-sde craft` or `mulle-sde run`, instead of only reporting a missing test directory
+* `mulle-sde api list` now shows all dependencies by default, so agents no longer need `--all`; use `--flat` for the old top-level-only view
+* new `mulle-sde freshen <file>` regenerates a single project file (e.g. `AGENTS.md`) from the installed extensions without touching other files
 
 
 
@@ -15,6 +20,8 @@
 
 
 * dependency-dir (and other *-dir commands) now pass their options through to mulle-craft, so `--configuration` is honored instead of being dropped and silently falling back to Debug
+* `mulle-sde add` reports the actual file extension in its "No matching template" error, instead of the empty `-e` option value
+* `mulle-sde test` with a plain `test/` directory no longer fails with `Unknown clean target "<project>"` when automatic clean is enabled; it falls back to the `project` clean domain instead of the project name
 
 
 

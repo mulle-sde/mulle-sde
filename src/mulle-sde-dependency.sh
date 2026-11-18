@@ -92,6 +92,7 @@ Commands:
    binaries   : list all binaries in the built dependencies folder
    comment    : add a comment above a dependency in the sourcetree
    config     : manage configuration of dependencies (list, get, set)
+   doctor     : diagnose duplicate and superfluous dependencies
    duplicate  : duplicate a dependency, usually for OS specific settings
    craftinfo  : change build options for a dependency
    etcs       : list all etc files in the built dependencies folder
@@ -3070,6 +3071,409 @@ sde::dependency:reflect_on_demand()
 }
 
 
+sde::dependency::doctor_usage()
+{
+   [ "$#" -ne 0 ] &&  log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} dependency doctor [options] [-- <walk options>]
+
+   Diagnose the sourcetree for duplicate and superfluous dependencies.
+
+   The doctor walks the complete sourcetree, including the sourcetrees of
+   fetched dependencies. It reports:
+
+      * direct dependencies that are also inherited from another dependency
+        (the direct entry is usually superfluous)
+      * inherited dependencies that different parents define differently
+      * duplicate direct entries
+      * duplicate library names where a no-share-shirk amalgamation does not
+        come first (it must come first, or the wrong library may be linked)
+
+   The doctor is read-only. It never changes the sourcetree.
+
+Options:
+   --strict    : exit with a non-zero status if any issue is found
+   --no-tips   : do not print the tips (tips only appear in vibecoding mode
+                 and only when issues were found)
+   --no-uuid   : do not print UUIDs in the report
+   -h          : show this help
+
+   Anything after -- is passed to \`mulle-sourcetree walk\`.
+
+Examples:
+   ${MULLE_USAGE_NAME} dependency doctor
+   ${MULLE_USAGE_NAME} dependency doctor --strict
+   ${MULLE_USAGE_NAME} dependency doctor -- --configuration Release
+EOF
+   exit 1
+}
+
+
+sde::dependency::doctor_main()
+{
+   log_entry "sde::dependency::doctor_main" "$@"
+
+   local OPTION_NO_TIPS='NO'
+   local OPTION_NO_UUID='NO'
+   local OPTION_STRICT='NO'
+   local WALK_ARGS
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h|--help|help)
+            sde::dependency::doctor_usage
+         ;;
+
+         --strict)
+            OPTION_STRICT='YES'
+         ;;
+
+         --no-tips)
+            OPTION_NO_TIPS='YES'
+         ;;
+
+         --no-uuid)
+            OPTION_NO_UUID='YES'
+         ;;
+
+         --)
+            shift
+            WALK_ARGS="$*"
+            break
+         ;;
+
+         -*)
+            sde::dependency::doctor_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            sde::dependency::doctor_usage "Superfluous argument \"$1\""
+         ;;
+      esac
+
+      shift
+   done
+
+   local analysis
+   local callback
+   local rc
+   local show_uuid
+   local tmpfile
+
+   show_uuid='1'
+   if [ "${OPTION_NO_UUID}" = 'YES' ]
+   then
+      show_uuid='0'
+   fi
+
+   r_make_tmp_file "mulle-sde-dependency-doctor" || return 1
+   tmpfile="${RVAL}"
+
+   callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}"'
+
+   "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+      --virtual-root \
+      ${MULLE_TECHNICAL_FLAGS} \
+      --silent-but-warn \
+      walk \
+         --no-dedupe \
+         --pre-order \
+         --no-bequeath \
+         --walk-config \
+         --no-comments \
+         --no-callback-trace \
+         --lenient \
+         --eval-node \
+         ${WALK_ARGS} \
+         "${callback}" \
+      > "${tmpfile}"
+   rc=$?
+
+   if [ $rc -ne 0 ]
+   then
+      remove_file_if_present "${tmpfile}"
+      return $rc
+   fi
+
+   printf '%s\n' "mulle-sde dependency doctor"
+
+   analysis="$(awk -F '\t' -v show_uuid="${show_uuid}" '
+      BEGIN {
+         FS = "\t"
+         issue_count = 0
+         address_count = 0
+         bname_count = 0
+      }
+
+      function describe(i,   s) {
+         s = rec_nodetype[i]
+         if (rec_url[i] != "")
+            s = s " " rec_url[i]
+         if (rec_tag[i] != "")
+            s = s " tag " rec_tag[i]
+         if (rec_branch[i] != "")
+            s = s " branch " rec_branch[i]
+         if (rec_fetchoptions[i] != "")
+            s = s " fetchoptions " rec_fetchoptions[i]
+         if (rec_marks[i] != "")
+            s = s " marks " rec_marks[i]
+         return s
+      }
+
+      function describe_amalgamated(i) {
+         return "from \"" rec_parent[i] "\": " rec_address[i] " (" describe(i) ")"
+      }
+
+      {
+         level = $1
+         parent = $2
+         address = $3
+         uuid = $4
+         datasource = $5
+         filename = $6
+         nodetype = $7
+         url = $8
+         tag = $9
+         branch = $10
+         fetchoptions = $11
+         marks = $12
+         userinfo = $13
+
+         if (nodetype == "" || nodetype == "none")
+            next
+         if (marks ~ /(^|,)no-dependency(,|$)/)
+            next
+
+         n = ++total
+         rec_level[n] = level
+         rec_parent[n] = parent
+         rec_address[n] = address
+         rec_uuid[n] = uuid
+         rec_datasource[n] = datasource
+         rec_filename[n] = filename
+         rec_nodetype[n] = nodetype
+         rec_url[n] = url
+         rec_tag[n] = tag
+         rec_branch[n] = branch
+         rec_fetchoptions[n] = fetchoptions
+         rec_marks[n] = marks
+         rec_userinfo[n] = userinfo
+         rec_sig[n] = nodetype "|" url "|" tag "|" branch "|" fetchoptions
+
+         if (filename != "")
+            bname = filename
+         else
+            bname = address
+         sub(/.*\//, "", bname)
+
+         rec_bname[n] = bname
+         rec_shirk[n] = (marks ~ /(^|,)no-share-shirk(,|$)/) ? 1 : 0
+
+         if (!(address in seen)) {
+            seen[address] = 1
+            addresses[++address_count] = address
+         }
+         recs[address, ++count[address]] = n
+
+         if (!(bname in bname_seen)) {
+            bname_seen[bname] = 1
+            bnames[++bname_count] = bname
+         }
+         bname_recs[bname, ++bname_rec_count[bname]] = n
+      }
+
+      END {
+         for (a = 1; a <= address_count; a++) {
+            addr = addresses[a]
+            direct_count = 0
+            inherited_count = 0
+
+            for (k = 1; k <= count[addr]; k++) {
+               i = recs[addr, k]
+               if (rec_level[i] == 0)
+                  direct[++direct_count] = i
+               else
+                  inherited[++inherited_count] = i
+            }
+
+            if (direct_count > 1) {
+               issue_count++
+               print ""
+               print "Duplicate direct dependency \"" addr "\":"
+               for (k = 1; k <= direct_count; k++) {
+                  i = direct[k]
+                  print "   " describe(i)
+                  if (show_uuid)
+                     print "      uuid: " rec_uuid[i]
+               }
+               print "   Remove the duplicate entries with `mulle-sourcetree remove <uuid>`."
+            }
+
+            if (direct_count >= 1 && inherited_count >= 1) {
+               issue_count++
+               print ""
+               print "Superfluous direct dependency \"" addr "\":"
+               print "   The project lists \"" addr "\" directly, but it is also inherited:"
+               for (k = 1; k <= inherited_count; k++) {
+                  i = inherited[k]
+                  print "      from \"" rec_parent[i] "\": " describe(i)
+               }
+               for (k = 1; k <= direct_count; k++) {
+                  i = direct[k]
+                  print "   direct: " describe(i)
+                  if (show_uuid)
+                     print "      uuid: " rec_uuid[i]
+               }
+
+               differs = 0
+               for (k = 1; k <= direct_count; k++) {
+                  di = direct[k]
+                  for (j = 1; j <= inherited_count; j++) {
+                     ii = inherited[j]
+                     if (rec_sig[di] != rec_sig[ii])
+                        differs = 1
+                  }
+               }
+               if (differs) {
+                  print "   The direct entry differs from an inherited entry. If this is"
+                  print "   intentional, note that dependency order matters: a direct"
+                  print "   entry that comes after its parent may not have its marks applied."
+               }
+               if (show_uuid) {
+                  print "   Remove the direct entry with:"
+                  for (k = 1; k <= direct_count; k++) {
+                     i = direct[k]
+                     print "      mulle-sourcetree remove " rec_uuid[i]
+                  }
+               } else {
+                  print "   Find the UUID with `mulle-sourcetree list -l -_` and remove it."
+               }
+            }
+
+            if (inherited_count > 1) {
+               agree = 1
+               first_sig = rec_sig[inherited[1]]
+               for (k = 2; k <= inherited_count; k++) {
+                  if (rec_sig[inherited[k]] != first_sig)
+                     agree = 0
+               }
+               if (!agree) {
+                  issue_count++
+                  print ""
+                  print "Conflicting inherited dependency \"" addr "\":"
+                  print "   Different parents request different definitions:"
+                  for (k = 1; k <= inherited_count; k++) {
+                     i = inherited[k]
+                     print "      from \"" rec_parent[i] "\": " describe(i)
+                  }
+                  print "   Align the definitions with `mulle-sde dependency set` or"
+                  print "   `mulle-sde dependency mark`."
+               }
+            }
+         }
+
+         for (b = 1; b <= bname_count; b++) {
+            bn = bnames[b]
+            first_shirk = 0
+            first_regular = 0
+            shirk_rec = 0
+            regular_rec = 0
+
+            for (k = 1; k <= bname_rec_count[bn]; k++) {
+               i = bname_recs[bn, k]
+               if (rec_shirk[i]) {
+                  if (first_shirk == 0 || i < first_shirk) {
+                     first_shirk = i
+                     shirk_rec = i
+                  }
+               } else {
+                  if (first_regular == 0 || i < first_regular) {
+                     first_regular = i
+                     regular_rec = i
+                  }
+               }
+            }
+
+            if (first_shirk != 0 && first_regular != 0 && first_regular < first_shirk) {
+               issue_count++
+               print ""
+               print "Amalgamation ordering \"" bn "\":"
+               print "   Duplicate library name. The no-share-shirk entry must come"
+               print "   first, but a regular entry comes before it:"
+               print "      regular: " describe_amalgamated(regular_rec)
+               print "      amalgamated: " describe_amalgamated(shirk_rec)
+               print "   Move the amalgamation (or the dependency that brings it) before"
+               print "   \"" rec_parent[regular_rec] "\", so that it can squat the shared"
+               print "   space (no-share-shirk). Otherwise the wrong library may be"
+               print "   fetched and linked."
+            }
+         }
+
+         if (issue_count == 0) {
+            print ""
+            print "No issues found."
+         } else {
+            print ""
+            print "Found " issue_count " issue(s)."
+         }
+
+         if (issue_count > 0)
+            exit 1
+         exit 0
+      }
+   ' "${tmpfile}")"
+   rc=$?
+
+   remove_file_if_present "${tmpfile}"
+
+   printf '%s\n' "${analysis}"
+
+   if [ "${OPTION_NO_TIPS}" != 'YES' -a "${MULLE_VIBECODING}" = 'YES' -a $rc -ne 0 ]
+   then
+      local tips
+
+      case "${analysis}" in
+         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*|*"Amalgamation ordering"*)
+            tips="   ${C_INFO}mulle-sde dependency list -c${C_RESET}   : show the direct dependencies in order
+   ${C_INFO}mulle-sourcetree list -l -_${C_RESET}    : show the sourcetree with UUIDs"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*)
+            tips="${tips}
+   ${C_INFO}mulle-sourcetree remove <uuid>${C_RESET} : remove a dependency"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Conflicting inherited dependency"*)
+            tips="${tips}
+   ${C_INFO}mulle-sde dependency set${C_RESET}       : align the conflicting definitions"
+         ;;
+      esac
+
+      if [ ! -z "${tips}" ]
+      then
+         cat <<EOF
+
+Tips:
+${tips}
+EOF
+      fi
+   fi
+
+   if [ "${OPTION_STRICT}" = 'YES' ]
+   then
+      return $rc
+   fi
+   return 0
+}
+
+
 ###
 ### parameters and environment variables
 ###
@@ -3157,6 +3561,7 @@ binaries
 comment
 config
 craftinfo
+doctor
 duplicate
 downloads
 etcs
@@ -3189,6 +3594,11 @@ unmark"
 
       craftinfo)
          sde::craftinfo::main "$@"
+         return $?
+      ;;
+
+      doctor)
+         sde::dependency::doctor_main "$@"
          return $?
       ;;
 

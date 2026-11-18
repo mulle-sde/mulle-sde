@@ -41,11 +41,16 @@ sde::remove::usage()
    cat <<EOF >&2
 Usage:
    ${MULLE_USAGE_NAME} remove [options] <filepath|url|env>
+   ${MULLE_USAGE_NAME} remove [options] <filepath>...
 
-   Remove an existing file or a dependency or environment variable.
+   Remove existing files, a dependency or an environment variable.
+
+   Multiple file paths can be removed in one invocation. A dependency, URL or
+   environment variable must be removed one at a time.
 
    Example:
          ${MULLE_USAGE_NAME} remove src/MyProtocolClass.m
+         ${MULLE_USAGE_NAME} remove src/Foo.m src/Bar.m
          ${MULLE_USAGE_NAME} remove gitlab:madler/zlib
 
 Options:
@@ -62,14 +67,19 @@ sde::remove::in_project()
    log_entry "sde::remove::in_project" "$@"
 
    local filename="$1"
+   local do_reflect="${2:-YES}"
 
    if ! remove_file_if_present "${filename}"
    then
       return 1
    fi
 
-   exekutor mulle-sde reflect
-   return $?
+   if [ "${do_reflect}" = 'YES' ]
+   then
+      exekutor mulle-sde reflect
+      return $?
+   fi
+   return 0
 }
 
 
@@ -80,6 +90,152 @@ sde::remove::not_in_project()
    local filename="$1"
 
    remove_file_if_present "${filename}"
+}
+
+
+#
+# Resolve a batch argument to a safe project-relative file path.
+# Batch removal is file-only: URLs, dependencies and env identifiers are
+# rejected before any file is removed.
+#
+sde::remove::r_batch_filepath()
+{
+   log_entry "sde::remove::r_batch_filepath" "$@"
+
+   local filename="$1"
+   local filepath
+
+   [ -z "${filename}" ] && return 1
+
+   if [ "${OPTION_IS_URL}" = 'YES' ]
+   then
+      return 1
+   fi
+
+   if [ "${OPTION_IS_URL}" = 'DEFAULT' ]
+   then
+      case "${filename}" in
+         *:*)
+            return 1
+         ;;
+      esac
+   fi
+
+   if [ "${OPTION_IS_ENV}" = 'YES' ]
+   then
+      return 1
+   fi
+
+   if [ "${OPTION_IS_ENV}" = 'DEFAULT' ]
+   then
+      r_identifier "${filename}"
+      r_uppercase "${filename}"
+      if [ "${RVAL}" = "${filename}" ]
+      then
+         return 1
+      fi
+   fi
+
+   if [ "${OPTION_IS_URL}" != 'NO' ] && \
+      [ ! -z "${MULLE_VIRTUAL_ROOT}" ] && \
+      rexekutor mulle-sourcetree ${MULLE_TECHNICAL_FLAGS} -s get "${filename}" > /dev/null 2>&1
+   then
+      return 1
+   fi
+
+   filepath="${filename}"
+   if ! is_absolutepath "${filepath}"
+   then
+      r_filepath_concat "${MULLE_USER_PWD}" "${filename}"
+      filepath="${RVAL}"
+   fi
+
+   if [ ! -e "${filepath}" ] && [ ! -L "${filepath}" ]
+   then
+      return 1
+   fi
+
+   r_resolve_all_path_symlinks "${filepath}"
+   filepath="${RVAL}"
+
+   if [ -z "${MULLE_VIRTUAL_ROOT}" ]
+   then
+      RVAL="${filepath}"
+      return 0
+   fi
+
+   r_relative_path_between "${filepath}" "${MULLE_VIRTUAL_ROOT}"
+
+   log_debug "${C_RED}${filepath} - ${MULLE_VIRTUAL_ROOT} = relative=${RVAL}"
+
+   case "${RVAL}" in
+      ../*)
+         return 1
+      ;;
+   esac
+
+   RVAL="${filepath#"${MULLE_VIRTUAL_ROOT}/"}"
+}
+
+
+#
+# Remove multiple files in one invocation and reflect once.
+#
+sde::remove::files()
+{
+   log_entry "sde::remove::files" "$@"
+
+   local filename
+   local rc
+   local removed
+
+   #
+   # validate everything before removing anything, so a bad argument does not
+   # leave a partially applied batch
+   #
+   for filename in "$@"
+   do
+      if ! sde::remove::r_batch_filepath "${filename}"
+      then
+         sde::remove::usage "Only existing file paths can be removed in a batch: \"${filename}\""
+      fi
+   done
+
+   rc=0
+   removed='NO'
+
+   for filename in "$@"
+   do
+      if ! sde::remove::r_batch_filepath "${filename}"
+      then
+         rc=1
+         continue
+      fi
+
+      if [ -z "${MULLE_VIRTUAL_ROOT}" ]
+      then
+         if sde::remove::not_in_project "${RVAL}"
+         then
+            removed='YES'
+         else
+            rc=1
+         fi
+      else
+         if sde::remove::in_project "${RVAL}" 'NO'
+         then
+            removed='YES'
+         else
+            rc=1
+         fi
+      fi
+   done
+
+   if [ "${removed}" = 'YES' -a ! -z "${MULLE_VIRTUAL_ROOT}" ]
+   then
+      exekutor mulle-sde reflect || rc=1
+   fi
+
+   return $rc
 }
 
 
@@ -162,7 +318,7 @@ sde::remove::main()
       shift
    done
 
-   [ $# -ne 1  ] && sde::remove::usage
+   [ $# -eq 0  ] && sde::remove::usage "Missing filepath, URL or environment variable"
 
 
    if [ $# -eq 1 -a "${OPTION_EXTERNAL_COMMAND}" = 'YES' ]
@@ -178,6 +334,12 @@ sde::remove::main()
                                                "${HOME}/.mulle/share/craftinfo" \
                                                'NO'
       # if no external command happened, just continue
+   fi
+
+   if [ $# -gt 1 ]
+   then
+      sde::remove::files "$@"
+      return $?
    fi
 
    local filename

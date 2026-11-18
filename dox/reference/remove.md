@@ -1,7 +1,15 @@
 # mulle-sde remove - Complete Reference
 
 ## Quick Start
-Remove files, dependencies, or environment variables from your mulle-sde project with automatic cleanup and build system updates.
+Remove one or more files, a dependency, or an environment variable from your mulle-sde project with automatic cleanup and build system updates.
+
+Multiple file paths can be removed in one invocation:
+
+```bash
+mulle-sde remove src/Foo.m src/Bar.m
+```
+
+A batch is file-only. URLs, dependencies and environment variables must be removed one at a time. All batch arguments are validated before any file is removed, and `reflect` runs once at the end.
 
 ## All Available Options
 
@@ -76,26 +84,26 @@ MULLE_USER_PWD: working directory for relative paths
 The remove command uses sophisticated heuristics to determine what type of removal to perform:
 
 **URL Detection Patterns:**
-- String contains "://" ’ treated as URL
-- String contains ":" and parses as valid domain URL ’ treated as URL
-- String exists in sourcetree ’ treated as dependency URL
+- String contains "://" ï¿½ treated as URL
+- String contains ":" and parses as valid domain URL ï¿½ treated as URL
+- String exists in sourcetree ï¿½ treated as dependency URL
 - Examples:
-  - `github:user/repo` ’ converted to full URL
-  - `gitlab:group/project` ’ converted to full URL
-  - `https://github.com/user/repo.git` ’ used as-is
+  - `github:user/repo` ï¿½ converted to full URL
+  - `gitlab:group/project` ï¿½ converted to full URL
+  - `https://github.com/user/repo.git` ï¿½ used as-is
 
 **Environment Variable Detection:**
-- All-uppercase names ’ treated as environment variable
+- All-uppercase names ï¿½ treated as environment variable
 - Examples:
-  - `DEBUG` ’ environment variable removal
-  - `PATH` ’ environment variable removal
-  - `src/main.c` ’ file removal (lowercase)
+  - `DEBUG` ï¿½ environment variable removal
+  - `PATH` ï¿½ environment variable removal
+  - `src/main.c` ï¿½ file removal (lowercase)
 
 **File Path Resolution:**
-- Relative paths ’ resolved against MULLE_USER_PWD
-- Absolute paths ’ used as-is
-- Symlinks ’ resolved to actual paths
-- Must be within project directory ’ fails if outside
+- Relative paths ï¿½ resolved against MULLE_USER_PWD
+- Absolute paths ï¿½ used as-is
+- Symlinks ï¿½ resolved to actual paths
+- Must be within project directory ï¿½ fails if outside
 
 ### Context-Dependent Execution Flow
 
@@ -104,11 +112,13 @@ The remove command uses sophisticated heuristics to determine what type of remov
 2. If dependency: remove via `mulle-sde dependency remove`
 3. If file: remove file + run `mulle-sde reflect`
 4. If environment variable: remove via `mulle-env`
+5. If multiple file paths: validate all paths, remove each file, then run `mulle-sde reflect` once
 
 **Outside Project Context:**
 1. Only file removal allowed
 2. No automatic reflect/rebuild
 3. URLs and environment variables fail
+4. Multiple file paths are removed without `reflect`
 
 **Automatic Command Sequences:**
 - After dependency removal: `reflect` + `craft` (unless --quick)
@@ -126,6 +136,12 @@ When not using `--no-external-command`, the remove command:
 ## Practical Examples
 
 ### Common Hidden Usage Patterns
+
+**Batch File Removal:**
+```bash
+# Remove related files and reflect once
+mulle-sde remove src/Foo.m src/Bar.m src/Baz.m
+```
 
 **Batch Dependency Removal:**
 ```bash

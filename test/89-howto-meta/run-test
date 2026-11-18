@@ -1,0 +1,200 @@
+#! /bin/sh
+#
+# Howto metadata: single-pass frontmatter, body fallback, legacy keywords.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! printf '%s\n' "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+make_brain()
+{
+   local root="$1"
+
+   mkdir -p "${root}/howto/coder/frontmatter" \
+            "${root}/howto/coder/body" \
+            "${root}/howto/coder/legacy" \
+            "${root}/howto/coder/quotes" || return 1
+
+   cat > "${root}/BRAIN.md" <<'EOF'
+---
+x-brain-manifest: 1
+brain: meta
+summary: Metadata test brain.
+updated: 2026-01-02
+base_url: .
+---
+# meta
+EOF
+
+   cat > "${root}/howto/coder/frontmatter/index.md" <<'EOF'
+---
+title: "Frontmatter Title"
+summary: "Frontmatter summary"
+keywords: "alpha , beta"
+updated: 2026-01-02
+---
+# Body Heading
+
+Body paragraph.
+EOF
+
+   cat > "${root}/howto/coder/body/index.md" <<'EOF'
+# Body Title
+
+Body summary line one
+line two.
+
+Second paragraph.
+EOF
+
+   cat > "${root}/howto/coder/legacy/index.md" <<'EOF'
+# Legacy Title
+
+Legacy body summary.
+
+<!-- keywords: legacy, Alpha -->
+EOF
+
+   cat > "${root}/howto/coder/quotes/index.md" <<'EOF'
+---
+summary: Summary with "quotes" and \backslash
+keywords: quote
+---
+# Quotes
+
+Body.
+EOF
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local home
+   local output
+   local project
+   local store
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   home="${directory}/home"
+   project="${directory}/project"
+   store="${directory}/store"
+
+   mkdir -p "${home}" "${store}" || exit 1
+   make_brain "${store}/meta" || fail "could not create test brain"
+
+   export HOME="${home}"
+   export MULLE_BRAIN_HOME="${store}"
+   export MULLE_SDE_NO_HOWTO_SYNC='YES'
+
+   run_mulle_sde -s init -d "${project}" none || fail "init failed"
+
+   cd "${project}" || exit 1
+
+   output="`run_mulle_sde howto list 2>&1`" \
+      || fail "howto list failed:
+${output}"
+
+   expect_contains "frontmatter summary" "Frontmatter summary" "${output}"
+   expect_contains "frontmatter keywords normalized" "[alpha, beta]" "${output}"
+   expect_contains "frontmatter updated" "@2026-01-02" "${output}"
+   expect_contains "body summary fallback" "Body summary line one line two." "${output}"
+   expect_contains "legacy body summary" "Legacy body summary." "${output}"
+
+   output="`run_mulle_sde howto search 'body summary' 2>&1`" \
+      || fail "multi-token body search failed:
+${output}"
+   expect_contains "multi-token search uses body summary" \
+      "Body summary line one line two." \
+      "${output}"
+
+   output="`run_mulle_sde howto search alpha 2>&1`" \
+      || fail "frontmatter keyword search failed:
+${output}"
+   expect_contains "frontmatter keyword search" "coder/frontmatter" "${output}"
+   expect_contains "legacy keyword search" "coder/legacy" "${output}"
+
+   output="`run_mulle_sde howto keywords 2>&1`" \
+      || fail "howto keywords failed:
+${output}"
+   expect_contains "frontmatter keywords are listed" "alpha" "${output}"
+   expect_contains "legacy keywords are listed" "legacy" "${output}"
+
+   if [ "`printf '%s\n' "${output}" | grep -c '^alpha$'`" -ne 1 ]
+   then
+      fail "canonical keyword 'alpha' was not deduplicated:
+${output}"
+   fi
+
+   output="`run_mulle_sde howto list --json 2>&1`" \
+      || fail "json list failed:
+${output}"
+   expect_contains "json escapes quotes" 'Summary with \"quotes\"' "${output}"
+   expect_contains "json escapes backslash" '\\backslash' "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

@@ -20,7 +20,7 @@ sde::vibecoding_help::r_map_command_to_howto()
       library|lib|libraries)
          RVAL="library"
       ;;
-      craft|recraft)
+      craft|recraft|check|recheck)
          RVAL="craft"
       ;;
       test|retest)
@@ -104,6 +104,107 @@ sde::vibecoding_help::show_help()
 #      # No howto found, show command usage
 #      log_info "💡 Try: ${C_RESET_BOLD}mulle-sde ${cmd} help"
    fi
+}
+
+
+# Show the project's mantra on failure. The content comes from extensions
+# (installed as ".mulle/share/env/mantra") and can be overridden per project
+# with ".mulle/etc/env/mantra".
+#
+# A line may start with "[command ...]" to restrict it to failures of those
+# commands. Untagged lines are shown when they mention the failing command,
+# which keeps older mantra files useful. With no command, all lines are shown.
+sde::vibecoding_help::show_mantra()
+{
+   log_entry "sde::vibecoding_help::show_mantra" "$@"
+
+   [ "${MULLE_VIBECODING}" != 'YES' ] && return 0
+   [ "${MULLE_NO_MANTRA:-}" = 'YES' ] && return 0
+
+   local cmd="${1:-}"
+   local line
+   local mantrafilename
+   local matched
+   local root
+   local selected
+   local tag
+   local tags
+   local text
+
+   mantrafilename=""
+   root="${MULLE_VIRTUAL_ROOT:-.}"
+
+   if [ -f "${root}/.mulle/etc/env/mantra" ]
+   then
+      mantrafilename="${root}/.mulle/etc/env/mantra"
+   else
+      if [ -f "${root}/.mulle/share/env/mantra" ]
+      then
+         mantrafilename="${root}/.mulle/share/env/mantra"
+      fi
+   fi
+
+   [ -z "${mantrafilename}" ] && return 0
+
+   text="`cat "${mantrafilename}"`"
+   [ -z "${text}" ] && return 0
+
+   selected=""
+   while IFS= read -r line || [ -n "${line}" ]
+   do
+      [ -z "${line}" ] && continue
+
+      case "${line}" in
+         \[*\]*)
+            tags="${line#\[}"
+            tags="${tags%%\]*}"
+            line="${line#*]}"
+            line="${line# }"
+
+            if [ -n "${cmd}" ]
+            then
+               matched='NO'
+               for tag in ${tags}
+               do
+                  case "${tag}" in
+                     "${cmd}"|'all'|'*')
+                        matched='YES'
+                        break
+                     ;;
+                  esac
+               done
+               [ "${matched}" = 'YES' ] || continue
+            fi
+         ;;
+
+         *)
+            if [ -n "${cmd}" ]
+            then
+               case "${line}" in
+                  *"${cmd}"*)
+                  ;;
+                  *)
+                     continue
+                  ;;
+               esac
+            fi
+         ;;
+      esac
+
+      if [ -z "${selected}" ]
+      then
+         selected="${line}"
+      else
+         selected="${selected}
+${line}"
+      fi
+   done <<< "${text}"
+
+   [ -z "${selected}" ] && return 0
+
+   log_info "${selected}"
+
+   return 0
 }
 
 

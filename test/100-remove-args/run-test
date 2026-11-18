@@ -1,0 +1,105 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   (
+      MULLE_USER_PWD="${PWD}"
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_line()
+{
+   local pattern="$1"
+   local text="$2"
+
+   if ! printf "%s\n" "${text}" | grep -q -- "${pattern}"
+   then
+      fail "Expected pattern \"${pattern}\" not found in output:
+${text}"
+   fi
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local output
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   run_mulle_sde -s init \
+                    -d "${directory}" \
+                    -m mulle-sde/c-developer \
+                    executable \
+   || fail "init failed"
+
+   (
+      cd "${directory}" || exit 1
+
+      mkdir_if_missing src
+
+      printf 'a\n' > src/foo.c
+      printf 'b\n' > src/bar.c
+
+      run_mulle_sde -s remove src/foo.c src/bar.c \
+      || fail "multi-file remove failed"
+
+      [ -e src/foo.c ] && fail "src/foo.c was not removed"
+      [ -e src/bar.c ] && fail "src/bar.c was not removed"
+
+      output="`run_mulle_sde remove 2>&1`" \
+      && fail "remove without arguments succeeded"
+      expect_line "Missing filepath" "${output}"
+
+      printf 'c\n' > src/baz.c
+
+      output="`run_mulle_sde remove gitlab:madler/zlib src/baz.c 2>&1`" \
+      && fail "mixed file/URL batch succeeded"
+      expect_line "Only existing file paths can be removed in a batch" "${output}"
+      [ -e src/baz.c ] || fail "mixed batch removed a file before validation"
+
+      printf 'd\n' > src/qux.c
+
+      output="`run_mulle_sde remove src/qux.c src/missing.c 2>&1`" \
+      && fail "batch with missing file succeeded"
+      expect_line "Only existing file paths can be removed in a batch" "${output}"
+      [ -e src/qux.c ] || fail "missing-file batch removed a file before validation"
+   ) || exit 1
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"

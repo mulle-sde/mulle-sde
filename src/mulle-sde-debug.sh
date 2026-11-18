@@ -72,7 +72,8 @@ Options:
    --unordered          : don't sort executable menu
    --zombie             : trace mulle-objc zombies (DEFAULT)
    --mulleui-frames <n> : run mulleui executable for <n> frames from start (0)
-   --mulleui-trace <nr> : trace drawing calls starting at frame <nr>
+   --mulleui-trace <nr> : trace drawing calls starting at frame <nr> (0 = start)
+   --mulleui-trace-off  : disable drawing-call tracing
 
 EOF
    exit 1
@@ -439,10 +440,9 @@ sde::debug::main()
 
    if [ "${MULLEUI_VIBECODE}" = 'YES' ]
    then
-      log_verbose "MULLEUI_VIBECODE enabled draw tracing and exit after single frame"
+      log_verbose "MULLEUI_VIBECODE enabled exit after single frame"
 
       OPTION_MULLEUI_FRAMES=1
-      OPTION_MULLEUI_TRACE=0
    fi
 
    while [ $# -ne 0 ]
@@ -494,6 +494,10 @@ sde::debug::main()
             [ $# -eq 1 ] && sde::run::usage "Missing argument to \"$1\""
             shift
             OPTION_MULLEUI_START="$1"
+         ;;
+
+         --mulleui-trace-off|--mulle-ui-trace-off|--no-mulleui-trace|--no-mulle-ui-trace)
+            OPTION_MULLEUI_START='off'
          ;;
 
          --objc-trace-leak|--leak|--trace-leak)

@@ -1,0 +1,310 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+expect_no_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+         fail "${description}
+Unexpected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+write_stash_config()
+{
+   local stash_dir="$1"
+   local name="$2"
+   local content="$3"
+
+   mkdir_if_missing "${stash_dir}/${name}/.mulle/etc/sourcetree" || exit 1
+   printf '%s\n' "${content}" > "${stash_dir}/${name}/.mulle/etc/sourcetree/config" \
+      || exit 1
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   MULLE_SDE_EXTENSION_PATH="${PWD}"
+   export MULLE_SDE_EXTENSION_PATH
+
+   local directory
+   local stash_dir
+   local output
+   local rc
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   log_verbose "Init project"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${directory}" \
+                    --project-name "DoctorTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init failed"
+
+   [ ! -d "${directory}/.mulle" ] && fail "init failed: no .mulle directory"
+
+   stash_dir="${directory}/stash"
+
+   #
+   # Scenario 1: a -> b -> c and a -> c, with c also listed directly.
+   # c is superfluous as a direct dependency.
+   #
+   log_verbose "Scenario 1: superfluous direct dependency"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address a "file:///repos/a" \
+   ) || fail "dependency add a failed"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address c "file:///repos/c" \
+   ) || fail "dependency add c failed"
+
+   write_stash_config "${stash_dir}" "a" \
+'b;git;;11111111-1111-1111-1111-111111111111;file:///repos/b;;;;
+c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;;;'
+
+   write_stash_config "${stash_dir}" "b" \
+'c;git;;33333333-3333-3333-3333-333333333333;file:///repos/c;;;;'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor should succeed without --strict (rc=$rc):
+${output}"
+   expect_match 'Superfluous direct dependency "c"' "${output}" \
+      "doctor did not report the superfluous direct dependency"
+   expect_match 'from "a"' "${output}" \
+      "doctor did not name the inheriting parent"
+   expect_match 'mulle-sourcetree remove ' "${output}" \
+      "doctor did not give a removal hint"
+
+   #
+   # --strict returns non-zero when an issue is found.
+   #
+   ( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --strict --no-tips ) \
+      >/dev/null 2>&1 \
+   && fail "doctor --strict should fail when an issue is found"
+
+   #
+   # --no-uuid suppresses UUIDs in the report.
+   #
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-uuid --no-tips ) 2>&1`"
+   expect_no_match 'uuid:' "${output}" \
+      "doctor --no-uuid still printed a uuid"
+   expect_match 'mulle-sourcetree list -l -_' "${output}" \
+      "doctor --no-uuid did not explain how to find the uuid"
+
+   #
+   # Tips only appear in vibecoding mode and only when there are issues.
+   #
+   ( cd "${directory}" && run_mulle_sde -s vibecoding off ) >/dev/null 2>&1 \
+      || fail "vibecoding off failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+   expect_no_match 'Tips:' "${output}" \
+      "doctor printed tips outside vibecoding mode"
+
+   ( cd "${directory}" && run_mulle_sde -s vibecoding on ) >/dev/null 2>&1 \
+      || fail "vibecoding on failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+   expect_match 'Tips:' "${output}" \
+      "doctor did not print tips in vibecoding mode"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   expect_no_match 'Tips:' "${output}" \
+      "doctor --no-tips still printed tips in vibecoding mode"
+
+   #
+   # Scenario 2: a -> b -> c (tag 1.0.0) and a -> c (tag 2.0.0)
+   # The inherited definitions differ, which is a definite warning.
+   #
+   log_verbose "Scenario 2: conflicting inherited dependency"
+
+   write_stash_config "${stash_dir}" "a" \
+'b;git;;11111111-1111-1111-1111-111111111111;file:///repos/b;;;;
+c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;2.0.0;;'
+
+   write_stash_config "${stash_dir}" "b" \
+'c;git;;33333333-3333-3333-3333-333333333333;file:///repos/c;;1.0.0;;'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+
+   expect_match 'Conflicting inherited dependency "c"' "${output}" \
+      "doctor did not report the conflicting inherited dependency"
+   expect_match 'tag 1.0.0' "${output}" \
+      "doctor did not show the first inherited definition"
+   expect_match 'tag 2.0.0' "${output}" \
+      "doctor did not show the second inherited definition"
+
+   #
+   # Scenario 3: a -> b -> d and a -> c -> d, where b and c agree on d.
+   # This is normal and must not be reported.
+   #
+   log_verbose "Scenario 3: agreeing inherited dependency"
+
+   write_stash_config "${stash_dir}" "a" \
+'b;git;;11111111-1111-1111-1111-111111111111;file:///repos/b;;;;
+c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;;;'
+
+   write_stash_config "${stash_dir}" "b" \
+'d;git;;33333333-3333-3333-3333-333333333333;file:///repos/d;;;;'
+
+   write_stash_config "${stash_dir}" "c" \
+'d;git;;44444444-4444-4444-4444-444444444444;file:///repos/d;;;;'
+
+   #
+   # Remove the direct c dependency, so only a is direct.
+   #
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s remove c
+   ) >/dev/null 2>&1 || fail "dependency remove c failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+
+   expect_match 'No issues found.' "${output}" \
+      "doctor reported issues for agreeing inherited dependencies:
+${output}"
+   expect_no_match 'Conflicting inherited dependency' "${output}" \
+      "doctor reported a conflict for agreeing inherited dependencies"
+   expect_no_match 'Tips:' "${output}" \
+      "doctor printed tips although no issues were found"
+
+   #
+   # Scenario 4: an amalgamation and a regular dependency provide the same
+   # library. The amalgamation is marked no-share-shirk and must come first,
+   # so that it can squat the shared space before the regular dependency is
+   # fetched.
+   #
+   log_verbose "Scenario 4: amalgamation ordering"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address regular-parent "file:///repos/regular-parent"
+   ) || fail "dependency add regular-parent failed"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address amalgamation "file:///repos/amalgamation"
+   ) || fail "dependency add amalgamation failed"
+
+   write_stash_config "${stash_dir}" "regular-parent" \
+'mulle-atinit;tar;;11111111-2222-3333-4444-555555555555;file:///repos/mulle-atinit;;;;'
+
+   write_stash_config "${stash_dir}" "amalgamation" \
+'src/mulle-atinit;clib;no-all-load,no-build,no-clobber,no-descend,no-header,no-import,no-link,no-readwrite,no-share,no-share-shirk;66666666-7777-8888-9999-000000000000;file:///repos/src/mulle-atinit;;;;'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+
+   expect_match 'Amalgamation ordering "mulle-atinit"' "${output}" \
+      "doctor did not report the amalgamation ordering problem"
+   expect_match 'regular: from "regular-parent"' "${output}" \
+      "doctor did not name the regular dependency's parent"
+   expect_match 'amalgamated: from "amalgamation"' "${output}" \
+      "doctor did not name the amalgamation"
+
+   #
+   # Put the amalgamation first: the problem must go away.
+   #
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s remove regular-parent &&
+      mulle-sourcetree -s remove amalgamation &&
+      mulle-sourcetree -s add --nodetype git --address amalgamation "file:///repos/amalgamation" &&
+      mulle-sourcetree -s add --nodetype git --address regular-parent "file:///repos/regular-parent"
+   ) >/dev/null 2>&1 || fail "reordering amalgamation failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+
+   expect_no_match 'Amalgamation ordering' "${output}" \
+      "doctor still reports the ordering problem after the amalgamation was moved first"
+
+   #
+   # Help documents the new options.
+   #
+   output="`( cd "${directory}" && run_mulle_sde -s dependency doctor help ) 2>&1`" || :
+   expect_match '--strict' "${output}" \
+      "doctor help does not document --strict"
+   expect_match '--no-tips' "${output}" \
+      "doctor help does not document --no-tips"
+   expect_match '--no-uuid' "${output}" \
+      "doctor help does not document --no-uuid"
+
+   log_info "----- ALL PASSED -----"
+   cd /
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"

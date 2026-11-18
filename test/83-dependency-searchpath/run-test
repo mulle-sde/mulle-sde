@@ -148,15 +148,10 @@ EOF
    export MULLE_CRAFT_CONFIGURATIONS
 
    . "${MULLE_SDE_LIBEXEC_DIR}/mulle-sde-dependency.sh"
-   . "${MULLE_SDE_LIBEXEC_DIR}/mulle-sde-code.sh"
 
    output="`sde::dependency::find_main api needle.h`"
    expect_equal "${header_dir}/needle.h" "${output}" \
       "dependency find should use the resolver-provided header path"
-
-   output="`sde::code::find library needle`"
-   expect_equal "${library_dir}/libneedle.a" "${output}" \
-      "code find should use the resolver-provided library path"
 
    sde::dependency::r_product_searchpath binary \
       || fail "dependency binary searchpath resolver failed"

@@ -8,6 +8,7 @@ Manage project dependencies including third-party libraries, frameworks, and rem
 ### Basic Options (in usage)
 - `add`: Add a dependency to the sourcetree
 - `binaries`: List all binaries in the built dependencies folder
+- `doctor`: Diagnose duplicate and superfluous dependencies
 - `duplicate`: Duplicate a dependency for OS-specific settings
 - `craftinfo`: Change build options for a dependency
 - `etcs`: List all etc files in the built dependencies folder
@@ -299,6 +300,52 @@ mulle-sde dependency add \
 ```
 
 ## Troubleshooting
+
+### Dependency Doctor
+
+`mulle-sde dependency doctor` walks the complete sourcetree, including the
+sourcetrees of fetched dependencies, and reports structural problems:
+
+- **Superfluous direct dependencies**: a dependency is listed directly in the
+  project, but is also inherited from another dependency. The direct entry is
+  usually redundant. If the direct entry differs from the inherited one, the
+  doctor reminds you that dependency order matters: a direct entry that comes
+  after its parent may not have its marks applied.
+- **Conflicting inherited dependencies**: two parents request different
+  definitions (nodetype, URL, tag, branch or fetchoptions) for the same
+  dependency. This is a definite warning. If the parents agree, the shared
+  dependency is normal and is not reported.
+- **Duplicate direct dependencies**: the same dependency is listed more than
+  once in the project sourcetree.
+- **Amalgamation ordering**: two nodes provide the same library (same
+  basename), and one of them is marked `no-share-shirk` (an amalgamation).
+  The `no-share-shirk` entry must come first, so that it can squat the shared
+  space before the other entry is fetched. If the regular entry comes first,
+  the wrong library may be fetched and linked. This is the same kind of
+  duplicate-name check as the star test, just for amalgamations.
+
+The doctor is read-only. It never changes the sourcetree.
+
+```bash
+# Human readable report
+mulle-sde dependency doctor
+
+# Fail in CI when an issue is found
+mulle-sde dependency doctor --strict
+
+# Keep the report short
+mulle-sde dependency doctor --no-tips --no-uuid
+
+# Pass options through to mulle-sourcetree walk
+mulle-sde dependency doctor -- --configuration Release
+```
+
+Options:
+
+- `--strict`: exit with a non-zero status if any issue is found
+- `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
+  only when issues were found)
+- `--no-uuid`: do not print UUIDs in the report
 
 ### When to Use Hidden Options
 

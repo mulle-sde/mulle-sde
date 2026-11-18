@@ -9,6 +9,10 @@ mulle-sde run mytool                    # Run specific executable by name
 mulle-sde run --debug -- --help         # Run Debug build with --help argument
 mulle-sde run -e --version             # Run outside mulle-sde environment
 mulle-sde run -b                       # Run in background
+mulle-sde run --timeout 90 -- --replay # Real-time replay, stopped after 90s
+mulle-sde run --mulleui-dump-frames 20,40,60 --mulleui-trace-off
+mulle-sde run -- --mulleui-dump-tick 120 --replay
+mulle-sde run -- --mulleui-dump-ticks 20,60,120 --replay
 ```
 
 ## All Available Options
@@ -16,7 +20,69 @@ mulle-sde run -b                       # Run in background
 ### Basic Options (in usage)
 - `--`: Pass remaining options as arguments to the executable
 - `-e`: Run the executable outside of the mulle-sde environment
-- `-b`: Run the executable in the background (&)
+- `-b`, `--background`: Run the executable in the background (&)
+- `--timeout <s>`: Stop the executable after `s` seconds
+
+### mulle-ui Wall-Time Options
+- `--mulleui-frames <n>`: Run until `<n>` presented frames have been rendered
+- `--mulleui-fast-forward <n>`: Advance `<n>` presented frames before the first presented frame
+- `--mulleui-dump-frame <n|a-b>`: Dump presented frame(s) without skipping
+- `--mulleui-dump-frames <list>`: Forward to and dump absolute presented frames, then stop
+- `--forward`: Forward between sparse dump frames (default)
+- `--no-forward`: Render continuously instead of forwarding between dumps
+- `--mulleui-exit-after-dump`: Exit after the last selected dump frame
+- `--no-exit-after-dump`: Keep running after the last dump; use `--timeout` to bound it
+- `--mulleui-trace <nr>`: Trace drawing calls starting at frame `<nr>` (0 = start)
+- `--mulleui-trace-off`: Disable drawing-call tracing
+
+### mulle-ui Tick Options (executable arguments)
+
+Tick mode options are arguments to the executable, so place them after `--`:
+
+- `--mulleui-advance-ticks <n>`: Advance `<n>` fixed simulation ticks before capture
+- `--mulleui-dump-tick <n>`: Capture one simulation tick
+- `--mulleui-dump-ticks <list>`: Capture simulation ticks, e.g. `20,60,120`
+- `--mulleui-dump-path <prefix>`: Write `<prefix>-<tick>.png`
+- `--replay`: Use tick-stamped replay in the game template
+
+```bash
+mulle-sde run -- --mulleui-dump-tick 120
+mulle-sde run -- --mulleui-dump-ticks 20,60,120 --replay
+mulle-sde run -- --mulleui-advance-ticks 120 --mulleui-dump-tick 120
+```
+
+`--mulleui-dump-frames` accepts a range (`20..40`), a sparse list
+(`20,40,60,160`), or a mix (`20..40,100,160`). Absolute presented frames are
+forwarded to by default: `10,20` forwards to 10, dumps it, forwards to 20,
+dumps it, then stops. Use `--no-forward` to render continuously from the first
+selected frame instead. A selected dump range is written synchronously; a
+replay `terminate` or `--timeout` can cut it short. Do not combine
+`--mulleui-frames` with `--mulleui-dump-frames`: the frame bound disables
+forward-between dumps. Use the dump selector as the bound.
+
+`--mulleui-dump-frame` does not skip. It waits for the requested presented
+frame and stops after it by default. Use `--no-exit-after-dump` to keep running
+after it; then pass `--timeout N` or `-t 0` to bound the run. The explicit
+`--mulleui-exit-after-dump` is accepted but redundant with the default.
+
+A real-time replay passes the executable option after `--`:
+
+```bash
+mulle-sde run --timeout 90 -- --replay
+```
+
+`--timeout` applies to the whole run. `--mulleui-frames` and any run with a dump
+selector ignore `MULLE_SDE_RUN_TIMEOUT`; pass `--timeout N` for a wall-clock
+limit or `-t 0` for none. Runs with a dump selector also enable
+`--mulleui-exit-after-dump` by default unless `--no-exit-after-dump` is given.
+
+Wall-time fast-forward and tick replay are different modes. `mulle-sde run`
+rejects `--mulleui-fast-forward` or `--mulleui-dump-frames` when the executable
+arguments contain `--replay` for the game template. Use tick mode:
+
+```bash
+mulle-sde run -- --mulleui-dump-tick 120 --replay
+```
 
 ### Advanced Options (hidden)
 
@@ -182,6 +248,30 @@ mulle-sde run -- --config-file /path/to/config.ini --verbose
 
 # Run specific executable in multi-executable project
 mulle-sde run mytool
+```
+
+#### Deterministic Replay
+```bash
+# Real-time replay with a hard stop
+mulle-sde run --timeout 90 -- --replay
+
+# Skip to a frame and dump a range, then stop
+mulle-sde run --mulleui-dump-frames 370..380
+
+# Dump a sparse list of absolute frames (forwarding between entries), then stop
+mulle-sde run --mulleui-dump-frames 20,40,60,160
+
+# Same selection, but render every frame from 20 through 160
+mulle-sde run --mulleui-dump-frames 20,40,60,160 --no-forward
+
+# Dump one presented frame and exit (no skip)
+mulle-sde run --mulleui-dump-frame 20
+
+# Dump one presented frame but keep rendering after it
+mulle-sde run --mulleui-dump-frame 20 --no-exit-after-dump --timeout 30
+
+# Replay a specific presented frame
+mulle-sde run --mulleui-dump-frame 620 -- --replay
 ```
 
 #### Development Workflow

@@ -31,11 +31,13 @@ fi
 if [ "${SDE_PROJECTS}" != "NONE" ]
 then
    SDE_PROJECTS="${SDE_PROJECTS}
+mulle-ai;${MULLE_AI_VERSION}
 mulle-craft;${MULLE_CRAFT_VERSION}
 mulle-dispense;${MULLE_DISPENSE_VERSION}
 mulle-domain;${MULLE_DOMAIN_VERSION}
 mulle-env;${MULLE_ENV_VERSION}
 mulle-fetch;${MULLE_FETCH_VERSION}
+mulle-howto;${MULLE_HOWTO_VERSION}
 mulle-make;${MULLE_MAKE_VERSION}
 mulle-match;${MULLE_MATCH_VERSION}
 mulle-menu;${MULLE_MENU_VERSION}

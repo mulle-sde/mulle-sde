@@ -112,7 +112,9 @@ re-reflected since all configs are pre-reflected.
 - `dependency list/get/set` — sub-subcommands for dependency config management
 - `craft` — iterates `MULLE_SDE_REFLECT_CONFIGS`, for each: reflect + craft
   using `-DMULLE_SOURCETREE_CONFIG_NAME=<name>`
-- `reflect_configs` — persist config list + marker file + cleanup stale dirs
+- `reflect_configs` — persist config list + marker file. It does not delete
+  existing `reflect` / `reflect.<config>` directories; stale ones are harmless
+  because the active one is selected at build time.
 
 ### 4.3 `src/mulle-sde-dependency.sh`
 
@@ -187,9 +189,18 @@ Log message includes `${MULLE_SOURCETREE_CONFIG_NAME}` for clarity.
 
 ### 6.1 Config name pass-through (`mulle-craft-build.sh`)
 
-When building a dependency with non-default config, mulle-craft passes
-`-DMULLE_SOURCETREE_CONFIG_NAME=<name>` to cmake. This lets the dependency's
-`CMakeLists.txt` select the correct `reflect.<name>` directory.
+When building a dependency, mulle-craft only uses that dependency's
+`MULLE_SOURCETREE_CONFIG_NAME_<DEP>`. The parent project's
+`MULLE_SOURCETREE_CONFIG_NAME` is never inherited by a dependency.
+
+The main project uses `MULLE_SOURCETREE_CONFIG_NAME_<PROJECT>` if set, falling
+back to `MULLE_SOURCETREE_CONFIG_NAME`. The selected configuration is passed
+explicitly as `-DMULLE_SOURCETREE_CONFIG_NAME=<name>` and set in the child build
+environment; it is not left to happenstance inheritance.
+
+There is no fallback from a missing `reflect.<name>` to `reflect`. If a
+dependency needs a non-default configuration, set
+`MULLE_SOURCETREE_CONFIG_NAME_<DEP>=<config>` explicitly.
 
 
 ## 7. Companion Tool Changes
@@ -234,6 +245,23 @@ End-to-end multi-config reflection test:
 - Verifies includes are config-specific and independent
 - Verifies marker file content
 - Verifies per-config `_Dependencies.cmake`
+
+### 8.4 `test/76-reflect-mode-switch-preserves-dirs/run-test`
+
+Verifies that switching between legacy and multi-config reflection leaves the
+old `reflect` / `reflect.<config>` directories in place.
+
+### 8.5 `test/97-reflect-configs-preserves-files/run-test`
+
+Verifies that `config reflect-configs` does not delete tracked or untracked
+files in an existing reflect directory.
+
+### 8.6 `mulle-craft/test/11-sourcetree-config-isolation/run-test`
+
+Verifies that:
+- a single-config dependency does not inherit the parent configuration
+- a multi-config dependency uses only its explicit per-dependency config
+- the main project still receives its own active configuration
 
 
 ## 9. Practical Usage

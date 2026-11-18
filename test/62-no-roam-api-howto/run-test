@@ -64,6 +64,9 @@ main()
    directory="${RVAL}"
    directory="${directory:-/tmp/build}"
 
+   PATH="${MULLE_SDE%/*}/../mulle-howto:${PATH}"
+   export PATH
+
    run_mulle_sde -s init \
                     -d "${directory}" \
                     -m mulle-sde/c-developer \
@@ -119,6 +122,12 @@ ${output}"
       [ "${rc}" -gt 1 ] && fail "api list returned unexpected rc=${rc} without roam:
 ${api_output}"
       expect_not_line "mulle-roam/roam is not installed" "${api_output}"
+
+      api_output="`run_mulle_sde api --all 2>&1`"
+      rc=$?
+      [ "${rc}" -gt 1 ] && fail "api --all returned unexpected rc=${rc} without roam:
+${api_output}"
+      expect_not_line "Unknown option" "${api_output}"
    ) || exit 1
 
    log_info "----- ALL PASSED -----"

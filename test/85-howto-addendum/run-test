@@ -1,0 +1,268 @@
+#! /bin/sh
+#
+# V4 addendum: qualified IDs, no shadowing, keyword-only search.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: unexpected text '${needle}' found in:
+${text}"
+   fi
+}
+
+
+make_brain()
+{
+   local brain="$1"
+   local summary="$2"
+   local tags="$3"
+   local sentinel="$4"
+   local topic="${5:-styleguide}"
+   local root="$6"
+
+   mkdir -p "${root}/coder/${topic}"
+   cat > "${root}/BRAIN.md" <<EOF
+---
+x-brain-manifest: 1
+brain: ${brain}
+summary: ${summary}
+updated: 2026-11-10
+toc: TOC.md
+base_url: .
+---
+# ${brain}
+EOF
+   cat > "${root}/TOC.md" <<EOF
+| ID | Title | What it covers | Members | Updated | Tags |
+|---|---|---|---|---|---|
+| coder/${topic} | ${topic} | ${summary} | | 2026-11-10 | ${tags} |
+EOF
+   cat > "${root}/coder/${topic}/index.md" <<EOF
+---
+summary: ${summary}
+keywords: ${tags}
+---
+# ${topic}
+
+${sentinel}
+EOF
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local output
+   local store
+   local c_brain
+   local objc_brain
+   local union_source
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   PATH="${MULLE_SDE%/*}/../mulle-howto:${PATH}"
+   export PATH
+
+   run_mulle_sde -s init \
+                    -d "${directory}" \
+                    -m mulle-sde/c-developer \
+                    executable \
+   || fail "init failed"
+
+   cd "${directory}" || exit 1
+
+   export MULLE_VIBECODING=NO
+
+   store="${directory}/brain-store/brains"
+
+   run_mulle_sde env --project set MULLE_BRAIN_HOME "${store}" >/dev/null \
+      || fail "could not set MULLE_BRAIN_HOME"
+
+   [ ! -d ".mulle/share/sde/howto" ] || fail "howto payload was installed"
+
+   c_brain="${directory}/c-brain"
+   objc_brain="${directory}/objc-brain"
+   union_source="${directory}/union-source"
+
+   make_brain c-brain "C styleguide." "c, styleguide" "SENTINEL_C_STYLEGUIDE" styleguide "${c_brain}"
+   make_brain objc-brain "ObjC styleguide." "objc, styleguide" "SENTINEL_OBJC_STYLEGUIDE" styleguide "${objc_brain}"
+   make_brain misc "Coding notes without style." "notes" "SENTINEL_MISC" notes "${directory}/misc-brain"
+
+   run_mulle_sde howto subscribe --allow-local "${c_brain}/BRAIN.md" >/dev/null 2>&1 \
+      || fail "subscribe C brain failed"
+   run_mulle_sde howto subscribe --allow-local "${objc_brain}/BRAIN.md" >/dev/null 2>&1 \
+      || fail "subscribe ObjC brain failed"
+   run_mulle_sde howto subscribe --allow-local "${directory}/misc-brain/BRAIN.md" >/dev/null 2>&1 \
+      || fail "subscribe misc brain failed"
+
+   output="`run_mulle_sde howto list 2>&1`" \
+      || fail "howto list failed:
+${output}"
+   expect_contains "list keeps C brain" "c-brain/coder/styleguide" "${output}"
+   expect_contains "list keeps ObjC brain" "objc-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto search "styleguide" 2>&1`" \
+      || fail "howto search styleguide failed:
+${output}"
+   expect_contains "search lists C brain" "c-brain/coder/styleguide" "${output}"
+   expect_contains "search lists ObjC brain" "objc-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto search "c styleguide" 2>&1`" \
+      || fail "howto search c styleguide failed:
+${output}"
+   expect_contains "c selects C brain" "c-brain/coder/styleguide" "${output}"
+   expect_not_contains "c excludes ObjC brain" "objc-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto search "objc styleguide" 2>&1`" \
+      || fail "howto search objc styleguide failed:
+${output}"
+   expect_contains "objc selects ObjC brain" "objc-brain/coder/styleguide" "${output}"
+   expect_not_contains "objc excludes C brain" " c-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto search "c" 2>&1`" \
+      || fail "howto search c failed:
+${output}"
+   expect_contains "bare c matches C brain" "c-brain/coder/styleguide" "${output}"
+   expect_not_contains "bare c does not match Coding" "misc-brain/coder/notes" "${output}"
+
+   if output="`run_mulle_sde howto show coder/styleguide 2>&1`"
+   then
+      fail "ambiguous unqualified show succeeded:
+${output}"
+   fi
+   expect_contains "ambiguous show lists C candidate" "c-brain/coder/styleguide" "${output}"
+   expect_contains "ambiguous show lists ObjC candidate" "objc-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto show c-brain/coder/styleguide 2>&1`" \
+      || fail "qualified C show failed:
+${output}"
+   expect_contains "qualified C show" "SENTINEL_C_STYLEGUIDE" "${output}"
+
+   output="`run_mulle_sde howto show objc-brain/coder/styleguide 2>&1`" \
+      || fail "qualified ObjC show failed:
+${output}"
+   expect_contains "qualified ObjC show" "SENTINEL_OBJC_STYLEGUIDE" "${output}"
+
+   #
+   # TOC tags are the union of all bundle members.
+   #
+   mkdir -p "${union_source}/coder/styleguide"
+   cat > "${union_source}/coder/styleguide/index.md" <<'EOF'
+---
+summary: Union styleguide.
+keywords: styleguide
+---
+# Styleguide
+
+SENTINEL_UNION_INDEX
+EOF
+   cat > "${union_source}/coder/styleguide/quirks.md" <<'EOF'
+---
+keywords: archive, tarball
+---
+# Quirks
+
+SENTINEL_UNION_QUIRKS
+EOF
+
+   output="`run_mulle_sde howto manifest --source "${union_source}" --output "${directory}/union-brain" --name union-brain --summary 'Union brain.' --base-url "file://${union_source}/" 2>&1`" \
+      || fail "howto manifest failed:
+${output}"
+
+   output="`cat "${directory}/union-brain/TOC.md"`"
+   expect_contains "TOC tags include index keyword" "styleguide" "${output}"
+   expect_contains "TOC tags include member keyword archive" "archive" "${output}"
+   expect_contains "TOC tags include member keyword tarball" "tarball" "${output}"
+
+   output="`cat "${directory}/union-brain/BRAIN.md"`"
+   expect_contains "BRAIN tags include bundle keywords" "tags: archive, styleguide, tarball" "${output}"
+
+   run_mulle_sde howto subscribe --allow-local "${directory}/union-brain/BRAIN.md" >/dev/null 2>&1 \
+      || fail "subscribe union brain failed"
+
+   output="`run_mulle_sde howto search "tarball" 2>&1`" \
+      || fail "howto search tarball failed:
+${output}"
+   expect_contains "member keyword finds store note" "union-brain/coder/styleguide" "${output}"
+
+   output="`run_mulle_sde howto refresh 2>&1`" \
+      || fail "howto refresh failed:
+${output}"
+   expect_contains "refresh reports duplicate id" "duplicate howto id 'coder/styleguide'" "${output}"
+   expect_contains "refresh reports C brain" "c-brain" "${output}"
+   expect_contains "refresh reports ObjC brain" "objc-brain" "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

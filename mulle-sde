@@ -96,6 +96,7 @@ function sde::print_commands()
    add            : create a source file from templates
    api            : show API documentation from dependencies
    check          : syntax-check project sources (fast, no link)
+   recheck        : clean tidy, then syntax-check project sources
    clean          : clean various parts of the project
    craft          : craft the project using mulle-craft
    craftinfo      : show build flags of dependencies
@@ -104,6 +105,7 @@ function sde::print_commands()
    editor         : run various GUI tools (needs node.js)
    environment    : manage environment variables (project settings)
    exec           : run a command in a subshell
+   freshen        : regenerate a single project file from installed extensions
    howto          : show list of development topics for more extensive help
    ignore         : block files from being crafted
    library        : manage second party (OS) libraries (like pthread)
@@ -893,20 +895,11 @@ sde::try_to_enter_or_download()
 
 sde::is_non_environment_commandline()
 {
-   while [ $# -ne 0 ]
-   do
-      case "$1" in
-         -h|--help|help)
-            return 0
-         ;;
-
-         --)
-            break
-         ;;
-
-      esac
-      shift
-   done
+   case "${1:-}" in
+      -h|--help|help)
+         return 0
+      ;;
+   esac
 
    return 1
 }
@@ -1215,10 +1208,10 @@ sde::main()
             # commands that have a help text, we want to show this even
             # if there is no environment around
             #
-            api|callback|check|clean|config|craft|craftinfo|craftorder|craftstatus|\
+            api|callback|check|recheck|clean|config|craft|craftinfo|craftorder|craftstatus|\
 code|\
 craft-status|definition|dep|dependency|doctor|donefile|export|\
-fetch|file|files|filename|headerorder|howto|ignore|json|library|\
+fetch|file|files|filename|freshen|headerorder|howto|ignore|json|library|\
 link-args|list|log|logstatus|mark|match|migrate|monitor|move|\
 patterncheck|patternenv|patternfile|patternfiles|\
 platform|product|project|protect|reflect|recraft|searchpath|shared|sourcetree|\
@@ -1569,6 +1562,7 @@ code - search and navigate dependency source code (help: yes)
 bash-completion - deprecated, bash completion no longer supported (help: no)
 callback - manage reflection callbacks (help: yes)
 check - syntax-check project sources (fast, no link) (help: yes)
+recheck - clean tidy, then syntax-check project sources (help: yes)
 clean - clean various parts of the project (help: yes)
 commands - list of all available commands (some undocumented) (help: no)
 common-unames - list supported platform names (help: yes)
@@ -1610,6 +1604,7 @@ export - export a dependency or library as mulle-sde commands (help: yes)
 ext - alias for extension (help: yes)
 extension - manage language and buildtool extensions (help: yes)
 fetch - fetch the sourcetree (help: yes)
+freshen - regenerate a single project file from installed extensions (help: yes)
 file - alias for files (help: yes)
 files - alias for list (help: yes)
 get - get environment variable value (help: yes)
@@ -1711,14 +1706,20 @@ EOF
          sde::config::main "$@"
       ;;
 
-      'check')
+      'check'|'recheck')
          if ! sde::is_non_environment_commandline "$@"
          then
             sde::cd_virtual_root_assert_mulle_sde "${cmd}"
          fi
 
          include "sde::craft"
-         sde::craft::check "$@"
+
+         if [ "${cmd}" = 'recheck' ]
+         then
+            sde::craft::check --tidy "$@"
+         else
+            sde::craft::check "$@"
+         fi
       ;;
 
       'craft'|'recraft')
@@ -2111,6 +2112,18 @@ tool        - available binaries in mulle-sde subshell"
          include "sde::ignore"
 
          sde::ignore::main "$@"
+      ;;
+
+      'freshen')
+         if ! sde::is_non_environment_commandline "$@"
+         then
+            sde::cd_virtual_root_assert_mulle_sde "${cmd}" 'NO'
+         fi
+
+         # shellcheck source=src/mulle-sde-init.sh
+         include "sde::init"
+
+         sde::init::freshen_main "$@"
       ;;
 
       'init')
@@ -2700,6 +2713,7 @@ ${C_RESET_BOLD}exit${C_ERROR} the current environment."
    then
       include "sde::vibecoding-help"
       sde::vibecoding_help::on_failure "${cmd}" "${rc}"
+      sde::vibecoding_help::show_mantra "${cmd}"
    fi
 
    # User hooks run after vibecoding help

@@ -242,8 +242,63 @@ Options:
    -e                   : run executable outside of the mulle-sde environment.
    --background         : run executable in the background, ignore timeout (&)
    --timeout <s>        : run executable but stop after 's' seconds
-   --mulleui-frames <n> : run mulleui executable for <n> frames from start (0)
-   --mulleui-trace <nr> : trace drawing calls starting at frame <nr>
+   --mulleui-frames <n> : wall-time: run <n> presented frames after any skip
+   --mulleui-fast-forward <n> : wall-time: simulate <n> presented frames first
+   --mulleui-dump-frame <n|a-b> : wall-time: dump presented frame(s), no skip (1-based)
+   --mulleui-dump-frames <list> : wall-time: forward to and dump absolute frames, then stop
+   --forward            : forward between sparse dump frames (default)
+   --no-forward         : render continuously instead of forwarding between dumps
+   --mulleui-exit-after-dump : exit after the last selected dump frame (default)
+   --no-exit-after-dump : keep running after the dump (needs an explicit --timeout)
+   --mulleui-unpaced      : start with an unsynced frame rate
+   --mulleui-trace <nr> : trace drawing calls starting at frame <nr> (0 = start)
+   --mulleui-trace-off  : disable drawing-call tracing
+
+MulleUI capture modes:
+   wall-time : counts presented/rendered frames and uses the application/wall
+               clock. Options: --mulleui-frames, --mulleui-fast-forward,
+               --mulleui-dump-frame, --mulleui-dump-frames.
+   tick      : counts fixed simulation ticks and uses simulation time.
+               Options are executable arguments, so place them after --:
+               --mulleui-advance-ticks <n>
+               --mulleui-dump-tick <n>
+               --mulleui-dump-ticks <n,n,...>
+               --mulleui-dump-path <prefix>
+               --replay
+
+   Tick mode is the replay-safe mode. Do not mix wall-time fast-forward with
+   tick replay.
+
+Frame capture:
+   --mulleui-dump-frame waits for presented frames after any skip. It does not
+   skip, so a late frame can miss the run. It exits after the last selected
+   frame by default.
+   --mulleui-dump-frames uses absolute frames and forwards between entries by
+   default: 10,20 fast-forwards to 10, dumps it, forwards to 20, dumps it, then
+   exits. It accepts a range (20..40), a sparse list (20,40,60,160), or a mix
+   (20..40,100,160). Use --no-forward to render continuously from the first
+   selected frame instead. A selected dump range is written synchronously; a
+   replay terminate or --timeout can cut it short. Keep ranges small.
+   Any dump selector exits after the last selected frame by default (no
+   wall-clock timeout). Pass --no-exit-after-dump to keep running, and
+   --timeout N to bound such a run.
+   Do not combine --mulleui-fast-forward or --mulleui-dump-frames with the game
+   template's tick-based --replay. Use tick mode instead.
+
+Examples:
+   mulle-sde run --mulleui-fast-forward 370 --mulleui-dump-frame 1
+   mulle-sde run --mulleui-dump-frames 370..380
+   mulle-sde run --mulleui-dump-frames 20,40,60,160 --mulleui-trace-off
+   mulle-sde run --mulleui-dump-frame 20
+   mulle-sde run --mulleui-frames 30 demo
+   mulle-sde run --mulleui-dump-frame 620 -- --replay
+   mulle-sde run -- --mulleui-dump-tick 120 --replay
+   mulle-sde run -- --mulleui-dump-ticks 20,60,120 --replay
+   mulle-sde run --timeout 90 -- --replay
+
+Options for the executable go after --. Tick options and --replay are
+executable arguments. The wall-time dump-frame example with --replay is a
+real-time replay, not a fast-forwarded replay.
 EOF
 
    if [ "${MULLE_VIBECODING}" != 'YES' -o "${MULLE_FLAG_MAGNUM_FORCE}" = 'YES' ]
@@ -259,11 +314,13 @@ Environment:
    MULLE_SDE_RUN         : command to run: use \${EXECUTABLE} as variable
    MULLE_SDE_PRE_RUN     : command before executable starts
    MULLE_SDE_POST_RUN    : command after executable has started, implies -b
-   MULLE_SDE_RUN_TIMEOUT : run the executable with a timeout value by default
+   MULLE_SDE_RUN_TIMEOUT : default run timeout (ignored by frame-bounded runs:
+                           --mulleui-frames and any dump selector that exits
+                           after the last selected frame)
    MULLE_SDE_CRAFT_BEFORE_RUN : \`mulle-sde craft\` before running, if YES
    MULLE_EMULATOR__<PLATFORM> : emulator for cross-platform executables
                                (e.g. MULLE_EMULATOR__WINDOWS=wine)
-   MULLEUI_VIBECODE      : YES sets --mulleui-frames 1 and --mulleui-trace-draw
+   MULLEUI_VIBECODE      : YES sets --mulleui-frames 1
 EOF
    exit 1
 }
@@ -306,6 +363,284 @@ ${C_RESET_BOLD}mulle-sde test run ${executablename}.${PROJECT_EXTENSIONS%%:*}"
 }
 
 
+sde::run::r_parse_dump_frame_token()
+{
+   log_entry "sde::run::r_parse_dump_frame_token" "$@"
+
+   local token="$1"
+   local from
+   local to
+
+   r_trim_whitespace "${token}"
+   token="${RVAL}"
+   if [ -z "${token}" ]
+   then
+      return 2
+   fi
+
+   from="${token%%[.-]*}"
+   to="${token##*[.-]}"
+
+   r_trim_whitespace "${from}"
+   from="${RVAL}"
+   r_trim_whitespace "${to}"
+   to="${RVAL}"
+
+   case "${from}" in
+      ''|*[!0-9]*)
+         return 1
+      ;;
+   esac
+   case "${to}" in
+      ''|*[!0-9]*)
+         return 1
+      ;;
+   esac
+
+   from="$(( 10#${from} ))"
+   to="$(( 10#${to} ))"
+   if [ "${from}" -lt 1 -o "${to}" -lt "${from}" ]
+   then
+      return 1
+   fi
+
+   RVAL="${from} ${to}"
+}
+
+
+sde::run::r_parse_dump_frames()
+{
+   log_entry "sde::run::r_parse_dump_frames" "$@"
+
+   local frames="$1"
+   local fastforward="$2"
+   local auto_forward="$3"
+   local token
+   local from
+   local to
+   local bad
+   local minframe
+   local maxframe
+   local remaining
+   local selection
+   local range
+   local rc
+
+   bad=0
+   minframe=''
+   maxframe=''
+   selection=''
+   remaining="${frames}"
+
+   while [ ! -z "${remaining}" ]
+   do
+      token="${remaining%%,*}"
+      if [ "${token}" = "${remaining}" ]
+      then
+         remaining=''
+      else
+         remaining="${remaining#*,}"
+      fi
+
+      sde::run::r_parse_dump_frame_token "${token}"
+      rc=$?
+      if [ "${rc}" -eq 2 ]
+      then
+         continue
+      fi
+      if [ "${rc}" -ne 0 ]
+      then
+         bad=$(( bad + 1 ))
+         continue
+      fi
+
+      from="${RVAL%% *}"
+      if [ -z "${minframe}" ]
+      then
+         minframe="${from}"
+      elif [ "${from}" -lt "${minframe}" ]
+      then
+         minframe="${from}"
+      fi
+   done
+
+   if [ "${bad}" -gt 0 ]
+   then
+      log_warning "--mulleui-dump-frames: ignored ${bad} invalid token(s) in \"${frames}\""
+   fi
+
+   if [ -z "${minframe}" ]
+   then
+      return 1
+   fi
+
+   if [ -z "${fastforward}" ]
+   then
+      if [ "${auto_forward}" = 'NO' ]
+      then
+         fastforward=0
+      else
+         fastforward="$(( minframe - 1 ))"
+      fi
+   else
+      case "${fastforward}" in
+         ''|*[!0-9]*)
+            log_warning "--mulleui-fast-forward \"${fastforward}\" is not a non-negative number"
+            return 1
+         ;;
+      esac
+      fastforward="$(( 10#${fastforward} ))"
+   fi
+
+   remaining="${frames}"
+   while [ ! -z "${remaining}" ]
+   do
+      token="${remaining%%,*}"
+      if [ "${token}" = "${remaining}" ]
+      then
+         remaining=''
+      else
+         remaining="${remaining#*,}"
+      fi
+
+      sde::run::r_parse_dump_frame_token "${token}"
+      rc=$?
+      if [ "${rc}" -ne 0 ]
+      then
+         continue
+      fi
+
+      from="${RVAL%% *}"
+      to="${RVAL##* }"
+      from="$(( from - fastforward ))"
+      to="$(( to - fastforward ))"
+      if [ "${from}" -lt 1 ]
+      then
+         from=1
+      fi
+      if [ "${to}" -lt 1 -o "${to}" -lt "${from}" ]
+      then
+         continue
+      fi
+      if [ -z "${maxframe}" ]
+      then
+         maxframe="${to}"
+      elif [ "${to}" -gt "${maxframe}" ]
+      then
+         maxframe="${to}"
+      fi
+
+      if [ "${from}" -eq "${to}" ]
+      then
+         range="${from}"
+      else
+         range="${from}-${to}"
+      fi
+      r_comma_concat "${selection}" "${range}"
+      selection="${RVAL}"
+   done
+
+   if [ -z "${selection}" ]
+   then
+      log_warning "--mulleui-dump-frames ${frames} lies before the fast-forward, nothing to dump"
+      return 1
+   fi
+
+   RVAL="${fastforward}|${selection}|${maxframe}"
+}
+
+
+sde::run::r_parse_dump_segments()
+{
+   log_entry "sde::run::r_parse_dump_segments" "$@"
+
+   local frames="$1"
+   local fastforward="$2"
+   local token
+   local from
+   local to
+   local bad
+   local remaining
+   local segments
+   local rc
+
+   bad=0
+   segments=''
+
+   if [ ! -z "${fastforward}" ]
+   then
+      case "${fastforward}" in
+         ''|*[!0-9]*)
+            log_warning "--mulleui-fast-forward \"${fastforward}\" is not a non-negative number"
+            return 1
+         ;;
+      esac
+      fastforward="$(( 10#${fastforward} ))"
+   else
+      fastforward=0
+   fi
+
+   remaining="${frames}"
+   while [ ! -z "${remaining}" ]
+   do
+      token="${remaining%%,*}"
+      if [ "${token}" = "${remaining}" ]
+      then
+         remaining=''
+      else
+         remaining="${remaining#*,}"
+      fi
+
+      sde::run::r_parse_dump_frame_token "${token}"
+      rc=$?
+      if [ "${rc}" -eq 2 ]
+      then
+         continue
+      fi
+      if [ "${rc}" -ne 0 ]
+      then
+         bad=$(( bad + 1 ))
+         continue
+      fi
+
+      from="${RVAL%% *}"
+      to="${RVAL##* }"
+
+      # An explicit fast-forward is a lower bound: frames at or before it
+      # were intentionally skipped and are not dumped.
+      if [ "${to}" -le "${fastforward}" ]
+      then
+         continue
+      fi
+      if [ "${from}" -le "${fastforward}" ]
+      then
+         from="$(( fastforward + 1 ))"
+      fi
+
+      if [ -z "${segments}" ]
+      then
+         segments="${from} ${to}"
+      else
+         segments="${segments}
+${from} ${to}"
+      fi
+   done
+
+   if [ "${bad}" -gt 0 ]
+   then
+      log_warning "--mulleui-dump-frames: ignored ${bad} invalid token(s) in \"${frames}\""
+   fi
+
+   if [ -z "${segments}" ]
+   then
+      log_warning "--mulleui-dump-frames ${frames} lies before the fast-forward, nothing to dump"
+      return 1
+   fi
+
+   RVAL="${segments}"
+}
+
+
 sde::run::main()
 {
    log_entry "sde::run::main" "$@"
@@ -321,16 +656,24 @@ sde::run::main()
    local OPTION_TIMEOUT='DEFAULT'
    local OPTION_CRAFT='DEFAULT'
    local OPTION_STACKTRACE
+   local OPTION_MULLEUI_DUMP_FRAME
+   local OPTION_MULLEUI_DUMP_FRAMES
+   local OPTION_MULLEUI_DUMP_FORWARD='YES'
+   local OPTION_MULLEUI_EXIT_AFTER_DUMP='DEFAULT'
+   local OPTION_MULLEUI_HAVE_DUMP_SELECTOR
+   local MULLEUI_DUMP_SEGMENTS
+   local OPTION_MULLEUI_FAST_FORWARD
    local OPTION_MULLEUI_FRAMES
+   local OPTION_MULLEUI_UNPACED
    local OPTION_MULLEUI_START
    local OPTION_MULLEUI_DEBUG
+   local argument
 
    if [ "${MULLEUI_VIBECODE}" = 'YES' ]
    then
-      log_verbose "MULLEUI_VIBECODE enabled draw tracing and exit after single frame"
+      log_verbose "MULLEUI_VIBECODE enabled exit after single frame"
 
       OPTION_MULLEUI_FRAMES=1
-      OPTION_MULLEUI_TRACE=0
    fi
 
    while [ $# -ne 0 ]
@@ -405,10 +748,50 @@ sde::run::main()
             OPTION_MULLEUI_FRAMES="$1"
          ;;
 
+         --mulleui-fast-forward|--mulle-ui-fast-forward)
+            [ $# -eq 1 ] && sde::run::usage "Missing argument to \"$1\""
+            shift
+            OPTION_MULLEUI_FAST_FORWARD="$1"
+         ;;
+
+         --mulleui-dump-frame|--mulle-ui-dump-frame)
+            [ $# -eq 1 ] && sde::run::usage "Missing argument to \"$1\""
+            shift
+            OPTION_MULLEUI_DUMP_FRAME="$1"
+         ;;
+         --mulleui-dump-frames|--mulle-ui-dump-frames)
+            [ $# -eq 1 ] && sde::run::usage "Missing argument to \"$1\""
+            shift
+            OPTION_MULLEUI_DUMP_FRAMES="$1"
+         ;;
+         --mulleui-dump-tick|--mulle-ui-dump-tick|--mulleui-dump-ticks|--mulle-ui-dump-ticks|--mulleui-advance-ticks|--mulle-ui-advance-ticks|--mulleui-dump-path|--mulle-ui-dump-path)
+            sde::run::usage "Tick mode options are executable arguments; place them after --"
+         ;;
+         --forward|--mulleui-forward|--mulle-ui-forward)
+            OPTION_MULLEUI_DUMP_FORWARD='YES'
+         ;;
+         --no-forward|--no-mulleui-forward|--no-mulle-ui-forward)
+            OPTION_MULLEUI_DUMP_FORWARD='NO'
+         ;;
+         --mulleui-exit-after-dump|--mulle-ui-exit-after-dump)
+            OPTION_MULLEUI_EXIT_AFTER_DUMP='YES'
+         ;;
+         --no-exit-after-dump|--no-mulleui-exit-after-dump|--no-mulle-ui-exit-after-dump)
+            OPTION_MULLEUI_EXIT_AFTER_DUMP='NO'
+         ;;
+
+         --mulleui-unpaced|--mulle-ui-unpaced)
+            OPTION_MULLEUI_UNPACED='YES'
+         ;;
+
          --mulleui-trace|--mulle-ui-trace)
             [ $# -eq 1 ] && sde::run::usage "Missing argument to \"$1\""
             shift
             OPTION_MULLEUI_START="$1"
+         ;;
+
+         --mulleui-trace-off|--mulle-ui-trace-off|--no-mulleui-trace|--no-mulle-ui-trace)
+            OPTION_MULLEUI_START='off'
          ;;
 
          --mulleui-debug|--mulle-ui-debug)
@@ -493,6 +876,106 @@ sde::run::main()
    if [ ! -z "${OPTION_MULLEUI_FRAMES}" ]
    then
       r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowMaxRenderedFrames=${OPTION_MULLEUI_FRAMES}"
+      OPTION_ENVIRONMENT="${RVAL}"
+   fi
+
+   if [ ! -z "${OPTION_MULLEUI_DUMP_FRAMES}" ]
+   then
+      if [ ! -z "${OPTION_MULLEUI_FRAMES}" ]
+      then
+         log_warning "Combining --mulleui-frames with --mulleui-dump-frames disables forward-between dumps; drop --mulleui-frames to use the dump selector as the bound"
+      fi
+
+      if [ "${OPTION_MULLEUI_DUMP_FORWARD}" = 'YES' -a -z "${OPTION_MULLEUI_FRAMES}" ]
+      then
+         if sde::run::r_parse_dump_segments "${OPTION_MULLEUI_DUMP_FRAMES}" "${OPTION_MULLEUI_FAST_FORWARD}"
+         then
+            MULLEUI_DUMP_SEGMENTS="${RVAL}"
+            OPTION_MULLEUI_HAVE_DUMP_SELECTOR='YES'
+            OPTION_MULLEUI_FAST_FORWARD=''
+         fi
+      else
+         local parsed
+         local dumpff
+         local dumpselection
+         local dumpmax
+
+         if sde::run::r_parse_dump_frames "${OPTION_MULLEUI_DUMP_FRAMES}" "${OPTION_MULLEUI_FAST_FORWARD}" "${OPTION_MULLEUI_DUMP_FORWARD}"
+         then
+            parsed="${RVAL}"
+            dumpff="${parsed%%|*}"
+            parsed="${parsed#*|}"
+            dumpselection="${parsed%%|*}"
+            dumpmax="${parsed##*|}"
+
+            OPTION_MULLEUI_FAST_FORWARD="${dumpff}"
+            OPTION_MULLEUI_HAVE_DUMP_SELECTOR='YES'
+            r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowDumpFrameAtFrame=${dumpselection}"
+            OPTION_ENVIRONMENT="${RVAL}"
+            if [ -z "${OPTION_MULLEUI_FRAMES}" -a "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" != 'NO' ]
+            then
+               r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowMaxRenderedFrames=${dumpmax}"
+               OPTION_ENVIRONMENT="${RVAL}"
+            fi
+         fi
+      fi
+   fi
+
+   if [ ! -z "${OPTION_MULLEUI_FAST_FORWARD}" ]
+   then
+      r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowFastForwardFrames=${OPTION_MULLEUI_FAST_FORWARD}"
+      OPTION_ENVIRONMENT="${RVAL}"
+   fi
+
+   if [ \( ! -z "${OPTION_MULLEUI_FAST_FORWARD}" -a \
+           "${OPTION_MULLEUI_FAST_FORWARD}" != '0' \) -o \
+        \( ! -z "${OPTION_MULLEUI_DUMP_FRAMES}" -a \
+           "${OPTION_MULLEUI_DUMP_FORWARD}" = 'YES' \) ]
+   then
+      for argument in "$@"
+      do
+         if [ "${argument}" = '--replay' ]
+         then
+            fail "Wall-time frame fast-forward cannot be combined with --replay. Use tick mode: mulle-sde run -- --mulleui-dump-tick <n> --replay"
+         fi
+      done
+   fi
+
+   if [ ! -z "${OPTION_MULLEUI_DUMP_FRAME}" ]
+   then
+      if sde::run::r_parse_dump_frame_token "${OPTION_MULLEUI_DUMP_FRAME}"
+      then
+         OPTION_MULLEUI_HAVE_DUMP_SELECTOR='YES'
+         r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowDumpFrameAtFrame=${OPTION_MULLEUI_DUMP_FRAME}"
+         OPTION_ENVIRONMENT="${RVAL}"
+      else
+         log_warning "--mulleui-dump-frame \"${OPTION_MULLEUI_DUMP_FRAME}\" is not a frame number or range"
+      fi
+   fi
+
+   if [ "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" = 'DEFAULT' ]
+   then
+      # Dumping a selected frame is pointless if the run then hangs until some
+      # external timeout. Exit after the last selected dump frame implicitly for
+      # every dump selector. --no-exit-after-dump turns it off, --timeout only
+      # limits a run that does not exit on its own.
+      if [ "${MULLE_FLAG_MAGNUM_FORCE}" != 'YES' -a \
+           "${OPTION_MULLEUI_HAVE_DUMP_SELECTOR}" = 'YES' ]
+      then
+         OPTION_MULLEUI_EXIT_AFTER_DUMP='YES'
+         log_verbose "Dump run: exit after the last selected frame"
+      fi
+   fi
+
+   if [ "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" = 'YES' -a -z "${MULLEUI_DUMP_SEGMENTS}" ]
+   then
+      r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowExitAfterDump=YES"
+      OPTION_ENVIRONMENT="${RVAL}"
+   fi
+
+   if [ "${OPTION_MULLEUI_UNPACED}" = 'YES' ]
+   then
+      r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowFrameRate=unsynced"
       OPTION_ENVIRONMENT="${RVAL}"
    fi
 
@@ -620,9 +1103,69 @@ sde::run::main()
       OPTION_BACKGROUND='YES'
    fi
 
+   local -a run_environments
    local environment
+   local dump_segment_from
+   local dump_segment_to
+   local dump_segment_count
+   local dump_segment_index
+   local dump_segment_ff
+   local dump_segment_length
+   local dump_segment_selection
+   local dump_segment_environment
 
-   environment="${OPTION_ENVIRONMENT}"
+   run_environments=( "${OPTION_ENVIRONMENT}" )
+
+   if [ ! -z "${MULLEUI_DUMP_SEGMENTS}" ]
+   then
+      run_environments=()
+      dump_segment_count="`printf '%s\n' "${MULLEUI_DUMP_SEGMENTS}" | wc -l`"
+      dump_segment_count="${dump_segment_count//[!0-9]/}"
+      dump_segment_index=0
+
+      while IFS=' ' read -r dump_segment_from dump_segment_to
+      do
+         if [ -z "${dump_segment_from}" ]
+         then
+            continue
+         fi
+
+         dump_segment_ff="$(( dump_segment_from - 1 ))"
+         dump_segment_length="$(( dump_segment_to - dump_segment_from + 1 ))"
+         if [ "${dump_segment_length}" -eq 1 ]
+         then
+            dump_segment_selection=1
+         else
+            dump_segment_selection="1-${dump_segment_length}"
+         fi
+
+         r_concat "${OPTION_ENVIRONMENT}" "UIPureWindowFastForwardFrames=${dump_segment_ff}"
+         dump_segment_environment="${RVAL}"
+         r_concat "${dump_segment_environment}" "UIPureWindowDumpFrameAtFrame=${dump_segment_selection}"
+         dump_segment_environment="${RVAL}"
+
+         # Earlier segments must stop so the next one can run. The last one
+         # only stops when the user did not ask to keep running.
+         if [ "${dump_segment_index}" -lt "$(( dump_segment_count - 1 ))" -o \
+              "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" = 'YES' ]
+         then
+            r_concat "${dump_segment_environment}" "UIPureWindowMaxRenderedFrames=${dump_segment_length}"
+            dump_segment_environment="${RVAL}"
+            r_concat "${dump_segment_environment}" "UIPureWindowExitAfterDump=YES"
+            dump_segment_environment="${RVAL}"
+         fi
+
+         run_environments+=( "${dump_segment_environment}" )
+         dump_segment_index="$(( dump_segment_index + 1 ))"
+      done <<EOF
+${MULLEUI_DUMP_SEGMENTS}
+EOF
+
+      if [ "${OPTION_BACKGROUND}" = 'YES' -a "${#run_environments[@]}" -gt 1 ]
+      then
+         fail "You can't mix --background with multiple dump segments"
+      fi
+   fi
 
    log_setting "MULLE_SDE_RUN      : ${commandline}"
    log_setting "MULLE_SDE_PRE_RUN  : ${pre_commandline}"
@@ -631,14 +1174,36 @@ sde::run::main()
 
    if [ "${OPTION_TIMEOUT}" = 'DEFAULT' ]
    then
-      OPTION_TIMEOUT="${MULLE_SDE_RUN_TIMEOUT}"
-      if [ ! -z "${OPTION_TIMEOUT}" ]
+      # Frame-bounded runs (fixed frame count, or a dump that exits after the
+      # last selected frame) stop on their own. A wall-clock timeout would only
+      # cut them off early or make them wait needlessly, so default to none.
+      if [ ! -z "${OPTION_MULLEUI_FRAMES}" -o \
+           \( "${OPTION_MULLEUI_HAVE_DUMP_SELECTOR}" = 'YES' -a \
+              "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" = 'YES' \) ]
       then
-         log_vibe "Timeout set to ${OPTION_TIMEOUT} seconds from MULLE_SDE_RUN_TIMEOUT"
+         OPTION_TIMEOUT=0
+         if [ ! -z "${MULLE_SDE_RUN_TIMEOUT}" ]
+         then
+            log_verbose "Frame-bounded run: ignoring default timeout ${MULLE_SDE_RUN_TIMEOUT}s; use --timeout to set one"
+         fi
+      else
+         OPTION_TIMEOUT="${MULLE_SDE_RUN_TIMEOUT}"
+         if [ ! -z "${OPTION_TIMEOUT}" ]
+         then
+            log_vibe "Timeout set to ${OPTION_TIMEOUT} seconds from MULLE_SDE_RUN_TIMEOUT"
+         fi
       fi
    fi
 
    log_setting "OPTION_TIMEOUT     : ${OPTION_TIMEOUT}"
+
+   if [ \( ! -z "${OPTION_MULLEUI_FRAMES}" -o \
+          ! -z "${OPTION_MULLEUI_DUMP_FRAMES}" -o \
+          "${OPTION_MULLEUI_EXIT_AFTER_DUMP}" = 'YES' \) -a \
+        "${OPTION_TIMEOUT:-0}" -gt 0 ]
+   then
+      log_warning "Frame-bounded run has a ${OPTION_TIMEOUT}s timeout; slow rendering may be cut off. Use --timeout <s> or -t 0."
+   fi
 
    local timeout
 
@@ -697,34 +1262,55 @@ sde::run::main()
    fi
 
    local rc
+   local run_commandline
 
-   if [ ! -z "${commandline}" ]
-   then
-      r_expanded_string "${commandline}"
-      commandline="${RVAL}"
+   rc=0
 
-      log_verbose "Use MULLE_SDE_RUN '${commandline}' as command line"
-      if [ "${OPTION_BACKGROUND}" = 'YES' ]
+   for environment in "${run_environments[@]}"
+   do
+      if [ ! -z "${commandline}" ]
       then
-         eval_exekutor mudo ${MUDO_FLAGS} -f ${environment} "${commandline}" "$@" &
+         run_commandline="${commandline}"
+         r_expanded_string "${run_commandline}"
+         run_commandline="${RVAL}"
+
+         log_verbose "Use MULLE_SDE_RUN '${run_commandline}' as command line"
+         if [ "${OPTION_BACKGROUND}" = 'YES' ]
+         then
+            eval_exekutor mudo ${MUDO_FLAGS} -f ${environment} "${run_commandline}" "$@" &
+         else
+            eval_exekutor ${timeout} mudo ${MUDO_FLAGS} -f ${environment} ${debugger} "${run_commandline}" "$@"
+            rc=$?
+         fi
       else
-         eval_exekutor ${timeout} mudo ${MUDO_FLAGS} -f ${environment} ${debugger} "${commandline}" "$@"
-         rc=$?
+         if [ "${OPTION_BACKGROUND}" = 'YES' ]
+         then
+            exekutor mudo ${MUDO_FLAGS} -f ${environment} ${emulator} "${EXECUTABLE}" "$@" &
+         else
+            exekutor ${timeout} mudo ${MUDO_FLAGS} -f ${environment} ${debugger} ${emulator} "${EXECUTABLE}" "$@"
+            rc=$?
+         fi
       fi
-   else
-      if [ "${OPTION_BACKGROUND}" = 'YES' ]
+
+      if [ $rc -ne 0 ]
       then
-         exekutor mudo ${MUDO_FLAGS} -f ${environment} ${emulator} "${EXECUTABLE}" "$@" &
-      else
-         exekutor ${timeout} mudo ${MUDO_FLAGS} -f ${environment} ${debugger} ${emulator} "${EXECUTABLE}" "$@"
-         rc=$?
+         break
       fi
-   fi
+   done
 
    if [ $rc -eq 124 -a ! -z "${timeout}" ]
    then
-      _log_error "${C_RESET_BOLD}${EXECUTABLE_NAME}${C_ERROR} has reached the ${OPTION_TIMEOUT} second timeout
-${C_VERBOSE}To run indefinitely:
+      _log_error "${C_RESET_BOLD}${EXECUTABLE_NAME}${C_ERROR} has reached the ${OPTION_TIMEOUT} second timeout"
+      if [ ! -z "${OPTION_MULLEUI_FRAMES}" ]
+      then
+         _log_error "${C_VERBOSE}The requested ${OPTION_MULLEUI_FRAMES} frames may not have rendered.
+Increase the timeout (for example --timeout 60) or run with -t 0."
+      elif [ ! -z "${OPTION_MULLEUI_HAVE_DUMP_SELECTOR}" ]
+      then
+         _log_error "${C_VERBOSE}The requested dump frames may not have been written.
+Increase the timeout (for example --timeout 60) or run with -t 0."
+      fi
+      _log_error "${C_VERBOSE}To run indefinitely:
 ${C_RESET_BOLD}mulle-sde run -t 0 ${EXECUTABLE_NAME}"
    fi
 
@@ -738,4 +1324,6 @@ ${C_RESET_BOLD}mulle-sde run -t 0 ${EXECUTABLE_NAME}"
       log_verbose "Use MULLE_SDE_POST_RUN '${post_commandline}' as command line"
       eval_exekutor mudo ${MUDO_FLAGS} -f "${post_commandline}"
    fi
+
+   return $rc
 }

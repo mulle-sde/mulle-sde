@@ -1,0 +1,231 @@
+#! /bin/sh
+#
+# Read commands synchronize dependency howtos when the sourcetree changed.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: unexpected text '${needle}' found in:
+${text}"
+   fi
+}
+
+
+make_brain()
+{
+   local root="$1"
+   local name="$2"
+   local sentinel="$3"
+   local topic="${4:-coder/dependency}"
+
+   mkdir -p "${root}/${topic}"
+   cat > "${root}/BRAIN.md" <<EOF
+---
+x-brain-manifest: 1
+brain: ${name}
+summary: Test dependency brain.
+updated: 2026-11-10
+toc: TOC.md
+base_url: .
+---
+# ${name}
+EOF
+   cat > "${root}/TOC.md" <<EOF
+| ID | Title | What it covers | Members | Updated | Tags |
+|---|---|---|---|---|---|
+| ${topic} | Dependency | Test dependency brain. | | 2026-11-10 | dependency, test |
+EOF
+   cat > "${root}/${topic}/index.md" <<EOF
+---
+summary: Test dependency brain.
+keywords: dependency, test
+---
+# Dependency
+
+${sentinel}
+EOF
+}
+
+
+add_dependency()
+{
+   local project="$1"
+   local name="$2"
+
+   (
+      cd "${project}" &&
+      run_mulle_sde -s dependency add \
+                        --nodetype file \
+                        --address "${name}" \
+                        "https://example.invalid/${name}"
+   ) || fail "dependency add ${name} failed"
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local first_fingerprint
+   local home
+   local output
+   local project
+   local repos
+   local second_fingerprint
+   local statefile
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   home="${directory}/home"
+   project="${directory}/project"
+   repos="${directory}"
+
+   mkdir -p "${home}" || exit 1
+   PATH="${MULLE_SDE%/*}/../mulle-howto:${PATH}"
+   export HOME="${home}"
+   export MULLE_FETCH_SEARCH_PATH="${repos}"
+   unset MULLE_SDE_NO_BRAIN_SUBSCRIPTION
+   unset MULLE_SDE_NO_HOWTO_SYNC
+
+   make_brain "${repos}/dep-one/asset/howto" \
+              "dep-one-brain" \
+              "SENTINEL_DEP_ONE"
+   make_brain "${repos}/dep-two/asset/howto" \
+              "dep-two-brain" \
+              "SENTINEL_DEP_TWO"
+   make_brain "${repos}/dep-three/asset/howto" \
+              "dep-three-brain" \
+              "SENTINEL_DEP_THREE"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${project}" \
+                    --project-name "TestProject" \
+                    --style mulle/wild \
+                    none \
+   || fail "init failed"
+
+   cd "${project}" || exit 1
+
+   add_dependency "${project}" dep-one
+
+   output="`run_mulle_sde howto show dep-one/coder/dependency 2>&1`" \
+      || fail "first howto show failed:
+${output}"
+   expect_contains "first dependency brain is shown" \
+      "SENTINEL_DEP_ONE" \
+      "${output}"
+
+   statefile="`find "${project}/.mulle/var" -name 'sourcetree.fingerprint' -print -quit`"
+   [ -n "${statefile}" ] || fail "fingerprint state file was not created"
+
+   first_fingerprint="`cat "${statefile}"`"
+
+   add_dependency "${project}" dep-two
+
+   output="`run_mulle_sde howto show dep-two/coder/dependency 2>&1`" \
+      || fail "second howto show failed:
+${output}"
+   expect_contains "second dependency brain is shown" \
+      "SENTINEL_DEP_TWO" \
+      "${output}"
+
+   second_fingerprint="`cat "${statefile}"`"
+   [ "${first_fingerprint}" != "${second_fingerprint}" ] \
+      || fail "sourcetree fingerprint did not change"
+
+   MULLE_SDE_NO_HOWTO_SYNC=YES
+   export MULLE_SDE_NO_HOWTO_SYNC
+
+   add_dependency "${project}" dep-three
+
+   if output="`run_mulle_sde howto show dep-three/coder/dependency 2>&1`"
+   then
+      fail "guarded howto show unexpectedly found dep-three:
+${output}"
+   fi
+   expect_not_contains "guarded howto show did not sync" \
+      "SENTINEL_DEP_THREE" \
+      "${output}"
+
+   unset MULLE_SDE_NO_HOWTO_SYNC
+
+   output="`run_mulle_sde howto show dep-three/coder/dependency 2>&1`" \
+      || fail "third howto show failed:
+${output}"
+   expect_contains "third dependency brain is shown after sync" \
+      "SENTINEL_DEP_THREE" \
+      "${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"
