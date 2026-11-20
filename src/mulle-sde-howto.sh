@@ -6874,13 +6874,13 @@ sde::howto::ensure_dependencies_synced()
    sde::howto::r_mulle_howto || return 0
    executable="${RVAL}"
 
-   log_info "Synchronizing howto subscriptions with sourcetree..."
+   log_verbose "Synchronizing howto subscriptions with sourcetree..."
    if ! exekutor "${executable}" sync >&2
    then
       log_verbose "Could not synchronize howto subscriptions"
       return 0
    fi
-   log_info "Howto subscriptions synchronized"
+   log_verbose "Howto subscriptions synchronized"
 
    [ -z "${statefile}" ] && return 0
 

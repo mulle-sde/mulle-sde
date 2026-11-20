@@ -146,6 +146,9 @@ main()
    make_brain "${repos}/dep-three/asset/howto" \
               "dep-three-brain" \
               "SENTINEL_DEP_THREE"
+   make_brain "${repos}/stash/dep-stash/asset/howto" \
+              "dep-stash-brain" \
+              "SENTINEL_DEP_STASH"
 
    run_mulle_sde -s init --no-post-init \
                     -d "${project}" \
@@ -155,6 +158,8 @@ main()
    || fail "init failed"
 
    cd "${project}" || exit 1
+
+   export MULLE_SOURCETREE_STASH_DIR="${repos}/stash"
 
    add_dependency "${project}" dep-one
 
@@ -204,6 +209,15 @@ ${output}"
 ${output}"
    expect_contains "third dependency brain is shown after sync" \
       "SENTINEL_DEP_THREE" \
+      "${output}"
+
+   add_dependency "${project}" dep-stash
+
+   output="`run_mulle_sde howto show dep-stash/coder/dependency 2>&1`" \
+      || fail "stash howto show failed:
+${output}"
+   expect_contains "stash dependency brain is shown" \
+      "SENTINEL_DEP_STASH" \
       "${output}"
 
    log_info "----- ALL PASSED -----"

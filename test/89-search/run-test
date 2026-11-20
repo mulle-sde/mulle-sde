@@ -1,0 +1,675 @@
+#! /bin/sh
+#
+# mulle-sde search updates the shared index with project, dependency and
+# explicitly requested global documentation.
+#
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if ! echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: expected text '${needle}' not found in:
+${text}"
+   fi
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   if echo "${text}" | grep -qF -- "${needle}"
+   then
+      fail "${label}: unexpected text '${needle}' found in:
+${text}"
+   fi
+}
+
+
+make_brain()
+{
+   local root="$1"
+   local name="$2"
+   local id="$3"
+   local sentinel="$4"
+   local source="$5"
+
+   mkdir -p "${root}/howto/${id}" "${root}/notes/${id}"
+   cat > "${root}/BRAIN.md" <<EOF
+---
+x-brain-manifest: 1
+brain: ${name}
+summary: Test ${name} brain.
+updated: 2026-11-10
+toc: TOC.md
+base_url: .
+---
+# ${name}
+EOF
+   cat > "${root}/TOC.md" <<EOF
+| ID | Title | What it covers | Members | Updated | Tags |
+|---|---|---|---|---|---|
+| ${id} | ${name} | Test ${name} brain. | | 2026-11-10 | test |
+EOF
+   cat > "${root}/howto/${id}/index.md" <<EOF
+---
+brain_id: ${id}
+brain_url: file:///nonexistent/${name}.md
+summary: Test ${name} brain.
+keywords: ${name}, test
+---
+# ${name}
+EOF
+   cat > "${root}/notes/${id}/index.md" <<EOF
+---
+summary: Test ${name} brain.
+keywords: ${name}, test
+---
+# ${name}
+
+${sentinel}
+EOF
+   cat > "${root}/.fetch" <<EOF
+url=file:///nonexistent/${name}/BRAIN.md
+source=${source}
+updated=2026-11-10
+status=ok
+summary=Test ${name} brain.
+EOF
+}
+
+
+add_dependency()
+{
+   local project="$1"
+   local name="$2"
+
+   (
+      cd "${project}" &&
+      run_mulle_sde -s dependency add \
+                        --nodetype file \
+                        --address "${name}" \
+                        "https://example.invalid/${name}"
+   ) || fail "dependency add ${name} failed"
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local db
+   local directory
+   local home
+   local output
+   local project
+   local repos
+   local search
+   local store
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   home="${directory}/home"
+   project="${directory}/project"
+   repos="${directory}/repos"
+   store="${home}/.mulle/etc/howto/brains"
+   db="${directory}/index.db"
+
+   search="${MULLE_SDE%/*}/../mulle-search/mulle-search"
+   if [ ! -x "${search}" ]
+   then
+      search="${PWD}/../../../mulle-search/mulle-search"
+   fi
+   [ -x "${search}" ] || fail "no mulle-search executable found"
+
+   export HOME="${home}"
+   export MULLE_FETCH_SEARCH_PATH="${repos}"
+   export MULLE_SEARCH="${search}"
+   export MULLE_SDE_SEARCH_DB="${db}"
+   export MULLE_SDE_NO_BRAIN_SUBSCRIPTION=YES
+   export MULLE_SDE_NO_HOWTO_SYNC=YES
+   export MULLE_SDE_FETCH=NO
+
+   mkdir -p "${home}" "${repos}/dep-one/asset/howto" "${repos}/dep-two/asset/howto" || exit 1
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${project}" \
+                    --project-name SearchProject \
+                    --style mulle/wild \
+                    none \
+   || fail "init failed"
+
+   cd "${project}" || exit 1
+
+   run_mulle_sde -s env --this-host set MULLE_SDE_FETCH NO \
+      || fail "could not disable fetch"
+   run_mulle_sde -s env --this-host set MULLE_FETCH_SEARCH_PATH "${repos}" \
+      || fail "could not set fetch search path"
+
+   export MULLE_SOURCETREE_STASH_DIR="${project}/stash"
+
+   add_dependency "${project}" dep-one
+   add_dependency "${project}" dep-two
+
+   #
+   # Project docs and a dependency API doc. The brain store is populated
+   # directly so the test does not need network access.
+   #
+   cat > "${project}/README.md" <<EOF
+# SearchProject
+
+SENTINEL_PROJECT_README
+EOF
+   cat > "${project}/BUGREPORT-top-level.md" <<EOF
+# Top level
+
+SENTINEL_PROJECT_TOP_LEVEL
+EOF
+   mkdir -p "${project}/dox" "${project}/asset/howto" "${project}/asset/dox"
+   cat > "${project}/dox/root.md" <<EOF
+# Root dox
+
+SENTINEL_PROJECT_ROOT_DOX
+EOF
+   cat > "${project}/asset/howto/guide.md" <<EOF
+# Guide
+
+SENTINEL_PROJECT_HOWTO
+EOF
+   cat > "${project}/asset/dox/intro.md" <<EOF
+# Introduction
+
+SENTINEL_PROJECT_DOC
+EOF
+   cat > "${project}/search-add.md" <<EOF
+# Added file
+
+SENTINEL_ADDED_DOC
+EOF
+   mkdir -p "${project}/extra-docs/nested"
+   cat > "${project}/extra-docs/nested/extra.md" <<EOF
+# Added directory
+
+SENTINEL_ADDED_DIR
+EOF
+
+   #
+   # Search sources API docs from the stash and local checkouts, including
+   # a crafted dep-one doc in the dependency directory.
+   #
+   mkdir -p "${project}/dependency/Debug/share/dep-one/dox/api/toc"
+   cat > "${project}/dependency/Debug/share/dep-one/dox/api/toc/index.md" <<EOF
+<!-- Keywords: dep-one, api -->
+# dep-one API
+
+SENTINEL_API_ONE
+EOF
+
+   mkdir -p "${project}/stash/dep-one/asset/dox/api/toc"
+   cat > "${project}/stash/dep-one/asset/dox/api/toc/index.md" <<EOF
+<!-- Keywords: dep-one, api, stash -->
+# dep-one API (stash)
+
+SENTINEL_API_STASH_ONE
+EOF
+
+   mkdir -p "${project}/stash/dep-one/src/mulle-allocator"
+   cat > "${project}/stash/dep-one/src/mulle-allocator/index.md" <<EOF
+# mulle-allocator Library Documentation for AI
+<!-- Keywords: memory, allocator -->
+
+SENTINEL_ALLOCATOR_API
+EOF
+
+   mkdir -p "${repos}/dep-two/asset/dox/api/toc"
+   cat > "${repos}/dep-two/asset/dox/api/toc/index.md" <<EOF
+<!-- Keywords: dep-two, api, local -->
+# dep-two API (local)
+
+SENTINEL_API_LOCAL_TWO
+EOF
+
+   mkdir -p "${project}/stash/dep-transitive/asset/dox/api/toc"
+   cat > "${project}/stash/dep-transitive/asset/dox/api/toc/index.md" <<EOF
+<!-- Keywords: dep-transitive, api, stash -->
+# dep-transitive API (stash)
+
+SENTINEL_API_TRANSITIVE
+EOF
+
+   make_brain "${store}/dep-one" \
+      "dep-one" \
+      "coder/dependency" \
+      "SENTINEL_DEP_BRAIN" \
+      "dependency"
+   make_brain "${store}/dep-two" \
+      "dep-two" \
+      "coder/dependency-two" \
+      "SENTINEL_DEP_TWO_BRAIN" \
+      "dependency"
+   make_brain "${store}/global-brain" \
+      "global-brain" \
+      "debugger/global" \
+      "SENTINEL_GLOBAL_BRAIN" \
+      "explicit"
+   make_brain "${store}/global-brain-two" \
+      "global-brain-two" \
+      "debugger/global-two" \
+      "SENTINEL_GLOBAL_BRAIN_TWO" \
+      "explicit"
+
+   output="`run_mulle_sde -s search update 2>&1`" \
+      || fail "search update failed:
+${output}"
+
+   output="`run_mulle_sde -s search help 2>&1`" || true
+   expect_not_contains "add deps alias is not documented" \
+      "   add deps [" \
+      "${output}"
+   expect_not_contains "add global alias is not documented" \
+      "   add global [" \
+      "${output}"
+   expect_contains "deps command is documented" \
+      "deps [<repo>]" \
+      "${output}"
+   expect_contains "global command is documented" \
+      "global [<brain>]" \
+      "${output}"
+
+   output="`run_mulle_sde -s search add "${project}/search-add.md" "${project}/extra-docs" 2>&1`" \
+      || fail "search add failed:
+${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_ADDED_DOC 2>&1`" \
+      || fail "added file search failed:
+${output}"
+   expect_contains "added file is indexed" "SENTINEL_ADDED_DOC" "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank --explain SENTINEL_ADDED_DOC 2>&1`" \
+      || fail "explained search failed:
+${output}"
+   expect_contains "search explain shows chunks" "chunks=" "${output}"
+   expect_contains "search explain shows term hits" \
+      "hits=sentinel_added_doc:" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_ADDED_DIR 2>&1`" \
+      || fail "added directory search failed:
+${output}"
+   expect_contains "added directory is indexed" "SENTINEL_ADDED_DIR" "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_ALLOCATOR_API 2>&1`" \
+      || fail "per-constituent API search failed:
+${output}"
+   expect_contains "per-constituent API has its own selector" \
+      "api:mulle-allocator" \
+      "${output}"
+
+   output="`run_mulle_sde -s search cat api:mulle-allocator 2>&1`" \
+      || fail "search cat api failed:
+${output}"
+   expect_contains "search cat api reads the search database" \
+      "SENTINEL_ALLOCATOR_API" \
+      "${output}"
+
+   created="${directory}/created.db"
+   output="`run_mulle_sde -s search create --db "${created}" 2>&1`" \
+      || fail "search create failed:
+${output}"
+   [ -f "${created}" ] || fail "search create did not create ${created}"
+   [ "`sqlite3 "${created}" "SELECT count(*) FROM chunks;"`" = "0" ] \
+      || fail "created index has chunks"
+
+   if run_mulle_sde -s search create --db "${created}" >/dev/null 2>&1
+   then
+      fail "search create replaced an existing index without --force"
+   fi
+
+   output="`run_mulle_sde -s search create --db "${created}" --force 2>&1`" \
+      || fail "search create --force failed:
+${output}"
+
+   output="`run_mulle_sde -s search add --db "${created}" "${project}/search-add.md" 2>&1`" \
+      || fail "search add to created index failed:
+${output}"
+   [ "`sqlite3 "${created}" "SELECT count(*) FROM chunks;"`" != "0" ] \
+      || fail "search add did not add chunks"
+
+   chunks_before="`sqlite3 "${created}" "SELECT count(*) FROM chunks;"`"
+   if run_mulle_sde -s search index --db "${created}" --url http://127.0.0.1:1 >/dev/null 2>&1
+   then
+      fail "search index succeeded without an embedding service"
+   fi
+   [ "`sqlite3 "${created}" "SELECT count(*) FROM chunks;"`" = "${chunks_before}" ] \
+      || fail "search index changed chunks"
+
+   output="`run_mulle_sde -s search status --url http://127.0.0.1:1 2>&1`" \
+      || fail "search status failed:
+${output}"
+   output="`printf '%s' "${output}" | sed 's/[[:space:]][[:space:]]*/ /g'`"
+   expect_contains "status reports chunks" "Chunks:" "${output}"
+   expect_contains "status reports no vectors" "(0 vectorized)" "${output}"
+   expect_contains "status reports textual search" "Search: textual only" "${output}"
+
+   output="`run_mulle_sde -s search list 2>&1`" \
+      || fail "search list failed:
+${output}"
+   expect_contains "list project docs" "docs:SearchProject:asset/dox/intro.md" "${output}"
+
+   output="`run_mulle_sde -s search list --kind howto 2>&1`" \
+      || fail "search list howto failed:
+${output}"
+   expect_contains "list howto selectors" "howto:" "${output}"
+   expect_not_contains "list howto excludes docs" "docs:SearchProject:" "${output}"
+
+   output="`run_mulle_sde search doctor --url http://127.0.0.1:1 2>&1`" || true
+   expect_contains "doctor reports sqlite-vec" "sqlite-vec:" "${output}"
+   expect_contains "doctor reports indexing" "Indexing:" "${output}"
+   expect_contains "doctor reports next steps" "Next steps:" "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "dependency howto search failed:
+${output}"
+   expect_contains "dependency howto is indexed" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_DEP_TWO_BRAIN 2>&1`" \
+      || fail "second dependency howto search failed:
+${output}"
+   expect_contains "second dependency howto is indexed" \
+      "dep-two/coder/dependency-two" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank --howto SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "howto-only search failed:
+${output}"
+   expect_contains "kind option is passed through" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank howto:SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "howto prefix search failed:
+${output}"
+   expect_contains "howto prefix finds howtos" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank api:SENTINEL_API_STASH_ONE 2>&1`" \
+      || fail "api prefix search failed:
+${output}"
+   expect_contains "api prefix finds stash APIs" \
+      "dep-one API (stash)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank howto:SENTINEL_API_STASH_ONE 2>&1`" \
+      || output=""
+   expect_not_contains "howto prefix excludes APIs" \
+      "dep-one API (stash)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank 'howto: api:' SENTINEL_API_STASH_ONE 2>&1`" \
+      || fail "additive prefix search failed:
+${output}"
+   expect_contains "additive prefixes include APIs" \
+      "dep-one API (stash)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_STASH_ONE 2>&1`" \
+      || fail "stash API search failed:
+${output}"
+   expect_contains "stash API is indexed" \
+      "dep-one API (stash)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_LOCAL_TWO 2>&1`" \
+      || fail "local dependency API search failed:
+${output}"
+   expect_contains "local dependency API is indexed" \
+      "dep-two API (local)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_TRANSITIVE 2>&1`" \
+      || fail "transitive dependency API search failed:
+${output}"
+   expect_contains "transitive dependency API is indexed" \
+      "dep-transitive API (stash)" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_DOC 2>&1`" \
+      || fail "project doc search failed:
+${output}"
+   expect_contains "project asset/dox is indexed" \
+      "asset/dox/intro.md" \
+      "${output}"
+
+   selector="`printf '%s\n' "${output}" | sed -n 's/^\(docs:[^ ]*\).*/\1/p' | sed -n '1p'`"
+   [ -n "${selector}" ] || fail "no docs selector in:
+${output}"
+
+   output="`run_mulle_sde -s search show "${selector}" 2>&1`" \
+      || fail "search show docs failed:
+${output}"
+   expect_contains "search show docs prints contents" \
+      "SENTINEL_PROJECT_DOC" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "dependency howto search failed:
+${output}"
+   selector="`printf '%s\n' "${output}" | sed -n 's/^\(howto:[^ ]*\).*/\1/p' | sed -n '1p'`"
+   [ -n "${selector}" ] || fail "no howto selector in:
+${output}"
+
+   output="`run_mulle_sde -s search cat "${selector}" 2>&1`" \
+      || fail "search cat howto failed:
+${output}"
+   expect_contains "search cat howto delegates" \
+      "dep-one" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_HOWTO 2>&1`" \
+      || fail "project asset/howto search failed:
+${output}"
+   expect_contains "project asset/howto is indexed" \
+      "asset/howto/guide.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_README 2>&1`" \
+      || output=""
+   expect_not_contains "top-level README is not indexed" \
+      "README.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_ROOT_DOX 2>&1`" \
+      || output=""
+   expect_not_contains "root dox is not indexed" \
+      "dox/root.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_TOP_LEVEL 2>&1`" \
+      || output=""
+   expect_not_contains "top-level markdown is not indexed" \
+      "BUGREPORT-top-level.md" \
+      "${output}"
+
+   #
+   # Without mulle-search/sqlite3, query uses live howto, project-doc and
+   # mulle-inspect API fallback.
+   #
+   saved_search="${MULLE_SEARCH}"
+   export MULLE_SEARCH="${directory}/missing/mulle-search"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_PROJECT_DOC 2>&1`" \
+      || fail "fallback project doc search failed:
+${output}"
+   expect_contains "fallback finds project asset docs" \
+      "asset/dox/intro.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank docs:SENTINEL_PROJECT_DOC 2>&1`" \
+      || fail "fallback docs prefix search failed:
+${output}"
+   expect_contains "fallback docs prefix finds project docs" \
+      "asset/dox/intro.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank howto:SENTINEL_PROJECT_DOC 2>&1`" \
+      || output=""
+   expect_not_contains "fallback howto prefix excludes project docs" \
+      "asset/dox/intro.md" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "fallback howto search failed:
+${output}"
+   expect_contains "fallback finds dependency howtos" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_ONE 2>&1`" \
+      || fail "fallback API search failed:
+${output}"
+   expect_contains "fallback finds dependency APIs" \
+      "SENTINEL_API_ONE" \
+      "${output}"
+
+   export MULLE_SEARCH="${saved_search}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_GLOBAL_BRAIN 2>&1`" \
+      || output=""
+   expect_not_contains "global howtos are opt-in" \
+      "global-brain/debugger/global" \
+      "${output}"
+
+   output="`run_mulle_sde -s search global 2>&1`" \
+      || fail "search global failed:
+${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_GLOBAL_BRAIN 2>&1`" \
+      || fail "global howto search failed:
+${output}"
+   expect_contains "global howto is indexed" \
+      "global-brain/debugger/global" \
+      "${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_GLOBAL_BRAIN_TWO 2>&1`" \
+      || fail "second global howto search failed:
+${output}"
+   expect_contains "all global howtos are indexed" \
+      "global-brain-two/debugger/global-two" \
+      "${output}"
+
+   output="`run_mulle_sde -s search deps dep-one 2>&1`" \
+      || fail "search deps failed:
+${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_STASH_ONE 2>&1`" \
+      || fail "search after deps failed:
+${output}"
+   expect_contains "dependency API remains indexed" \
+      "dep-one API (stash)" \
+      "${output}"
+
+   #
+   # 'search update --global' is the explicit global opt-in as well.
+   #
+   db="${directory}/global.db"
+   output="`run_mulle_sde -s search update --db "${db}" --no-project --no-deps --global 2>&1`" \
+      || fail "search update --global failed:
+${output}"
+
+   output="`run_mulle_sde -s search --db "${db}" --no-update --no-rerank SENTINEL_GLOBAL_BRAIN 2>&1`" \
+      || fail "global howto search after update --global failed:
+${output}"
+   expect_contains "update --global indexes explicit brains" \
+      "global-brain/debugger/global" \
+      "${output}"
+
+   #
+   # An incomplete vector index is embedded automatically. If that fails,
+   # the query degrades to textual search instead of failing.
+   #
+   db="${directory}/index.db"
+   sqlite3 "${db}" "
+      INSERT INTO meta (key, value) VALUES ('embed_model', 'test-model')
+         ON CONFLICT(key) DO UPDATE SET value = 'test-model';
+      INSERT OR IGNORE INTO chunk_vectors (chunk_id, model, dim, vec)
+         SELECT id, 'test-model', 2, '[1,0]' FROM chunks LIMIT 1;"
+   output="`run_mulle_sde search --db "${db}" --url http://127.0.0.1:1 --no-update SENTINEL_PROJECT_DOC 2>&1`" \
+      || fail "incomplete vector index did not fall back:
+${output}"
+   expect_contains "incomplete vector index embeds missing" \
+      "indexing missing chunks" \
+      "${output}"
+   expect_contains "incomplete vector index falls back" \
+      "Falling back to textual search" \
+      "${output}"
+   expect_contains "incomplete vector index still answers" \
+      "asset/dox/intro.md" \
+      "${output}"
+   expect_not_contains "incomplete vector index is not spammed" \
+      "new chunks are not indexed" \
+      "${output}"
+   sqlite3 "${db}" "
+      DELETE FROM chunk_vectors WHERE model = 'test-model';
+      DELETE FROM meta WHERE key = 'embed_model';"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(command -v mulle-sde 2>/dev/null)"
+      if [ -z "${MULLE_SDE}" ]
+      then
+         MULLE_SDE="${PWD}/../../../mulle-sde/mulle-sde"
+      fi
+   fi
+}
+
+
+init "$@"
+main "$@"

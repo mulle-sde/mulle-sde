@@ -82,6 +82,7 @@ function sde::print_commands()
    extension      : manage language and buildtool extensions
    howto          : show list of development topics for more extensive help
    init           : create a new project
+   search         : search and update the shared documentation index
    install        : install a remote mulle-sde project, like make install
    show           : show available meta extensions"
 
@@ -114,6 +115,7 @@ function sde::print_commands()
    platform       : manage cross-compilation platforms
    reflect        : update project makefiles and sources
    run            : run executable product
+   search         : search and update the shared documentation index
    shared         : manage the opt-in shared dependency store
    status         : show information about the current project state
    view           : give an overview over the project settings"
@@ -1214,7 +1216,7 @@ craft-status|definition|dep|dependency|doctor|donefile|export|\
 fetch|file|files|filename|freshen|headerorder|howto|ignore|json|library|\
 link-args|list|log|logstatus|mark|match|migrate|monitor|move|\
 patterncheck|patternenv|patternfile|patternfiles|\
-platform|product|project|protect|reflect|recraft|searchpath|shared|sourcetree|\
+platform|product|project|protect|reflect|recraft|search|searchpath|shared|sourcetree|\
 subproject|style|verify|\
 sweatcoding|symbol|symbols|task|tool|treestatus|unmark|unprotect|update|\
 lib|pat|sub|unveil|view|vibecoding)
@@ -1650,6 +1652,7 @@ reinit - reinitialize project (help: yes)
 remove - remove files from project (help: yes)
 retest - retest using mulle-test (help: yes)
 run - run executable product (help: yes)
+search - search and update the shared documentation index (help: yes)
 searchpath - show search path for build products (help: yes)
 set - set environment variable value (help: yes)
 shared - manage the opt-in shared dependency store (help: yes)
@@ -2422,6 +2425,18 @@ tool        - available binaries in mulle-sde subshell"
          include "sde::run"
 
          sde::run::main "$@"
+      ;;
+
+      'search')
+         if ! sde::is_non_environment_commandline "$@"
+         then
+            sde::cd_virtual_root_assert_mulle_sde "${cmd}" 'NO'
+         fi
+
+         # shellcheck source=src/mulle-sde-search.sh
+         include "sde::search"
+
+         sde::search::main "$@"
       ;;
 
       # used by mulle-test
