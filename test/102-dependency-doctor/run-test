@@ -128,7 +128,7 @@ c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;;;'
    write_stash_config "${stash_dir}" "b" \
 'c;git;;33333333-3333-3333-3333-333333333333;file:///repos/c;;;;'
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
    rc=$?
 
    [ $rc -eq 0 ] || fail "doctor should succeed without --strict (rc=$rc):
@@ -143,14 +143,14 @@ ${output}"
    #
    # --strict returns non-zero when an issue is found.
    #
-   ( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --strict --no-tips ) \
+   ( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --strict --no-tips ) \
       >/dev/null 2>&1 \
    && fail "doctor --strict should fail when an issue is found"
 
    #
    # --no-uuid suppresses UUIDs in the report.
    #
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-uuid --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-uuid --no-tips ) 2>&1`"
    expect_no_match 'uuid:' "${output}" \
       "doctor --no-uuid still printed a uuid"
    expect_match 'mulle-sourcetree list -l -_' "${output}" \
@@ -162,18 +162,18 @@ ${output}"
    ( cd "${directory}" && run_mulle_sde -s vibecoding off ) >/dev/null 2>&1 \
       || fail "vibecoding off failed"
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch ) 2>&1`"
    expect_no_match 'Tips:' "${output}" \
       "doctor printed tips outside vibecoding mode"
 
    ( cd "${directory}" && run_mulle_sde -s vibecoding on ) >/dev/null 2>&1 \
       || fail "vibecoding on failed"
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch ) 2>&1`"
    expect_match 'Tips:' "${output}" \
       "doctor did not print tips in vibecoding mode"
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
    expect_no_match 'Tips:' "${output}" \
       "doctor --no-tips still printed tips in vibecoding mode"
 
@@ -190,7 +190,7 @@ c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;2.0.0;;'
    write_stash_config "${stash_dir}" "b" \
 'c;git;;33333333-3333-3333-3333-333333333333;file:///repos/c;;1.0.0;;'
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
 
    expect_match 'Conflicting inherited dependency "c"' "${output}" \
       "doctor did not report the conflicting inherited dependency"
@@ -216,6 +216,13 @@ c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;;;'
 'd;git;;44444444-4444-4444-4444-444444444444;file:///repos/d;;;;'
 
    #
+   # d is a leaf, but it must still be present in the stash. Otherwise the
+   # doctor would (correctly) report that it could not walk d's subtree.
+   #
+   write_stash_config "${stash_dir}" "d" \
+'# d has no dependencies'
+
+   #
    # Remove the direct c dependency, so only a is direct.
    #
    (
@@ -223,7 +230,7 @@ c;git;;22222222-2222-2222-2222-222222222222;file:///repos/c;;;;'
       mulle-sourcetree -s remove c
    ) >/dev/null 2>&1 || fail "dependency remove c failed"
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch ) 2>&1`"
 
    expect_match 'No issues found.' "${output}" \
       "doctor reported issues for agreeing inherited dependencies:
@@ -257,7 +264,7 @@ ${output}"
    write_stash_config "${stash_dir}" "amalgamation" \
 'src/mulle-atinit;clib;no-all-load,no-build,no-clobber,no-descend,no-header,no-import,no-link,no-readwrite,no-share,no-share-shirk;66666666-7777-8888-9999-000000000000;file:///repos/src/mulle-atinit;;;;'
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
 
    expect_match 'Amalgamation ordering "mulle-atinit"' "${output}" \
       "doctor did not report the amalgamation ordering problem"
@@ -277,10 +284,382 @@ ${output}"
       mulle-sourcetree -s add --nodetype git --address regular-parent "file:///repos/regular-parent"
    ) >/dev/null 2>&1 || fail "reordering amalgamation failed"
 
-   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
 
    expect_no_match 'Amalgamation ordering' "${output}" \
       "doctor still reports the ordering problem after the amalgamation was moved first"
+
+   #
+   # Scenario 5: a node lists its own node in its sourcetree config. Without
+   # a guard the walk (which runs with --no-dedupe) descends into the node
+   # forever, until the shell function nesting limit is hit. The doctor must
+   # survive and report the malformed config.
+   #
+   log_verbose "Scenario 5: self-referential dependency"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address selfref "file:///repos/selfref"
+   ) || fail "dependency add selfref failed"
+
+   #
+   # Only a share config, no etc config: this mirrors a leaf project whose
+   # published (share) config contains its own node.
+   #
+   mkdir_if_missing "${stash_dir}/selfref/.mulle/share/sourcetree" || exit 1
+   printf '%s\n' \
+      'selfref;git;;55555555-5555-5555-5555-555555555555;file:///repos/selfref;;;;' \
+      > "${stash_dir}/selfref/.mulle/share/sourcetree/config" || exit 1
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor crashed on a self-referential dependency (rc=$rc):
+${output}"
+   expect_match 'Self-referential dependency "selfref"' "${output}" \
+      "doctor did not report the self-referential dependency"
+   expect_match 'lists its own node' "${output}" \
+      "doctor did not explain the self-reference"
+
+   #
+   # Scenario 6: the walk runs with --no-dedupe, so a node reachable by more
+   # than one path is visited (and reported) several times. The report must
+   # collapse identical parent/definition pairs, or it becomes an unreadable
+   # wall of the same line repeated.
+   #
+   #   p6 -> m6 -> z6 (tag 1.0.0)
+   #   q6 -> m6 -> z6 (tag 1.0.0)   m6 is reached twice, so z6 is reported
+   #   r6 -> z6 (tag 2.0.0)         twice from m6
+   #
+   log_verbose "Scenario 6: repeated inherited entries are deduplicated"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address p6 "file:///repos/p6" &&
+      mulle-sourcetree -s add --nodetype git --address q6 "file:///repos/q6" &&
+      mulle-sourcetree -s add --nodetype git --address r6 "file:///repos/r6"
+   ) || fail "dependency add p6/q6/r6 failed"
+
+   write_stash_config "${stash_dir}" "p6" \
+      'm6;git;;60000000-0000-0000-0000-000000000001;file:///repos/m6;;;;'
+   write_stash_config "${stash_dir}" "q6" \
+      'm6;git;;60000000-0000-0000-0000-000000000001;file:///repos/m6;;;;'
+   write_stash_config "${stash_dir}" "m6" \
+      'z6;git;;60000000-0000-0000-0000-000000000003;file:///repos/z6;;1.0.0;;'
+   write_stash_config "${stash_dir}" "r6" \
+      'z6;git;;60000000-0000-0000-0000-000000000004;file:///repos/z6;;2.0.0;;'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Conflicting inherited dependency "z6"' "${output}" \
+      "doctor did not report the conflicting inherited dependency z6"
+
+   m6_count="`printf '%s\n' "${output}" | grep -c 'from "m6":'`"
+   [ "${m6_count}" -eq 1 ] || fail "expected the m6 entry exactly once, but saw it ${m6_count} times:
+${output}"
+
+   #
+   # Scenario 7: a dependency whose source is not in the stash. The doctor
+   # cannot walk its sourcetree, so it must not claim a clean bill of health.
+   # This is the safety net that backs the automatic fetch: even with
+   # --no-fetch (or when a fetch fails) the diagnosis is not authoritative.
+   #
+   log_verbose "Scenario 7: unfetched dependency"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address unfetched-dep "file:///repos/unfetched-dep"
+   ) || fail "dependency add unfetched-dep failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor should succeed without --strict (rc=$rc):
+${output}"
+   expect_match 'Unfetched dependencies' "${output}" \
+      "doctor did not report the unfetched dependency"
+   expect_match 'unfetched-dep' "${output}" \
+      "doctor did not name the unfetched dependency"
+   expect_match 'not authoritative' "${output}" \
+      "doctor did not warn that the diagnosis is not authoritative"
+   expect_no_match 'No issues found.' "${output}" \
+      "doctor claimed a clean bill of health although a dependency is unfetched"
+
+   ( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --strict --no-tips ) \
+      >/dev/null 2>&1 \
+   && fail "doctor --strict should fail when a dependency is unfetched"
+
+   #
+   # Scenario 8: a project with no dependencies at all. There is nothing to
+   # fetch, so the doctor must neither attempt a fetch (which used to produce
+   # an internal error about a missing stash) nor claim the tree is
+   # incomplete. It must simply report a clean bill of health.
+   #
+   log_verbose "Scenario 8: empty sourcetree"
+
+   local emptydirectory
+
+   r_make_tmp_directory || fail "could not make a directory for the empty project"
+   emptydirectory="${RVAL}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${emptydirectory}" \
+                    --project-name "EmptyDoctorTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the empty project failed"
+
+   output="`( cd "${emptydirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor should succeed on an empty sourcetree (rc=$rc):
+${output}"
+   expect_match 'No issues found.' "${output}" \
+      "doctor did not report a clean bill of health for an empty sourcetree"
+   expect_no_match 'internal error' "${output}" \
+      "doctor produced an internal error for an empty sourcetree"
+   expect_no_match 'No stash found' "${output}" \
+      "doctor tried to fetch for an empty sourcetree"
+   expect_no_match 'Unfetched' "${output}" \
+      "doctor claimed unfetched dependencies for an empty sourcetree"
+
+   chmod -R u+w "${emptydirectory}" 2>/dev/null
+   rmdir_safer "${emptydirectory}"
+
+   #
+   # Scenario 9: a dependency that is excluded on this platform. It is never
+   # fetched (think of `dlfcn-win32` with only-platform-mingw,only-platform-
+   # windows on Linux), so the doctor must neither report it as unfetched nor
+   # try to fetch it. It must diagnose the project as-is.
+   #
+   log_verbose "Scenario 9: platform-excluded dependency"
+
+   local excludeddirectory
+   local otherplatform
+
+   case "${MULLE_UNAME}" in
+      windows|mingw)
+         otherplatform='linux'
+      ;;
+
+      *)
+         otherplatform='windows'
+      ;;
+   esac
+
+   r_make_tmp_directory || fail "could not make a directory for the excluded project"
+   excludeddirectory="${RVAL}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${excludeddirectory}" \
+                    --project-name "ExcludedDoctorTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the excluded project failed"
+
+   (
+      cd "${excludeddirectory}" &&
+      mulle-sourcetree -s add --nodetype tar \
+                            --marks "only-platform-${otherplatform}" \
+                            --address dlfcn-win32 "file:///repos/dlfcn-win32"
+   ) || fail "dependency add dlfcn-win32 failed"
+
+   #
+   # Without fetching: the report must not mention the excluded dependency.
+   #
+   output="`( cd "${excludeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor should succeed on a platform-excluded dependency (rc=$rc):
+${output}"
+   expect_match 'No issues found.' "${output}" \
+      "doctor did not report a clean bill of health for a platform-excluded dependency"
+   expect_no_match 'dlfcn-win32' "${output}" \
+      "doctor reported a platform-excluded dependency as unfetched"
+
+   #
+   # With fetching enabled: the excluded dependency must not trigger a fetch.
+   #
+   output="`( cd "${excludeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-tips ) 2>&1`"
+
+   expect_no_match 'fetching them first' "${output}" \
+      "doctor tried to fetch a platform-excluded dependency"
+   expect_match 'No issues found.' "${output}" \
+      "doctor did not report a clean bill of health for a platform-excluded dependency"
+
+   #
+   # The opposite direction: a dependency that is active on this platform and
+   # not fetched must still be reported, so the platform filter is not too
+   # eager.
+   #
+   (
+      cd "${excludeddirectory}" &&
+      mulle-sourcetree -s add --nodetype tar \
+                            --marks "only-platform-${MULLE_UNAME}" \
+                            --address host-only-dep "file:///repos/host-only-dep"
+   ) || fail "dependency add host-only-dep failed"
+
+   output="`( cd "${excludeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'host-only-dep' "${output}" \
+      "doctor did not report a dependency that is active on this platform as unfetched"
+
+   chmod -R u+w "${excludeddirectory}" 2>/dev/null
+   rmdir_safer "${excludeddirectory}"
+
+   #
+   # Scenario 10: an embedded or header-only dependency (no-actual-build or
+   # no-actual-link) that is listed directly and is also inherited. It is
+   # declared directly on purpose (that is what embeds it), so the doctor must
+   # not call it superfluous.
+   #
+   log_verbose "Scenario 10: embedded dependency is not superfluous"
+
+   local embeddeddirectory
+   local embeddedstash
+
+   r_make_tmp_directory || fail "could not make a directory for the embedded project"
+   embeddeddirectory="${RVAL}"
+   embeddedstash="${embeddeddirectory}/stash"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${embeddeddirectory}" \
+                    --project-name "EmbeddedDoctorTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the embedded project failed"
+
+   (
+      cd "${embeddeddirectory}" &&
+      mulle-sourcetree -s add --nodetype tar --marks "no-actual-link" \
+                            --address embed-dep "file:///repos/embed-dep" &&
+      mulle-sourcetree -s add --nodetype tar \
+                            --address parent-dep "file:///repos/parent-dep"
+   ) || fail "dependency add embed-dep/parent-dep failed"
+
+   #
+   # parent-dep lists embed-dep, with the same embedded marks as the direct
+   # entry. embed-dep itself is present (empty config), so it is not reported
+   # as unfetched.
+   #
+   write_stash_config "${embeddedstash}" "parent-dep" \
+      'embed-dep;tar;no-actual-link;e0000000-0000-0000-0000-000000000001;file:///repos/embed-dep;;;;'
+
+   write_stash_config "${embeddedstash}" "embed-dep" \
+      'comment;comment;no-fs;e0000000-0000-0000-0000-0000000000ff;;;;;'
+
+   output="`( cd "${embeddeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_no_match 'Superfluous direct dependency "embed-dep"' "${output}" \
+      "doctor reported an embedded dependency as superfluous"
+
+   #
+   # The same shape without the embedded marks must still be reported, so the
+   # exemption is not too broad.
+   #
+   (
+      cd "${embeddeddirectory}" &&
+      mulle-sourcetree -s add --nodetype tar \
+                            --address plain-dep "file:///repos/plain-dep"
+   ) || fail "dependency add plain-dep failed"
+
+   write_stash_config "${embeddedstash}" "parent-dep" \
+'embed-dep;tar;no-actual-link;e0000000-0000-0000-0000-000000000001;file:///repos/embed-dep;;;;
+plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
+
+   write_stash_config "${embeddedstash}" "plain-dep" \
+      'comment;comment;no-fs;e0000000-0000-0000-0000-0000000000fe;;;;;'
+
+   output="`( cd "${embeddeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Superfluous direct dependency "plain-dep"' "${output}" \
+      "doctor did not report a plain dependency as superfluous"
+   expect_no_match 'Superfluous direct dependency "embed-dep"' "${output}" \
+      "doctor reported an embedded dependency as superfluous"
+
+   chmod -R u+w "${embeddeddirectory}" 2>/dev/null
+   rmdir_safer "${embeddeddirectory}"
+
+   #
+   # Scenario 11: a definition that is excluded on this platform must not be
+   # part of the diagnosis. Two parents request "winmixed" differently, but one
+   # of the definitions carries only-platform-<other>, so on this host there is
+   # no conflict (think of the tar "dlfcn-win32" next to the clib one). A
+   # genuinely conflicting pair must still be reported, so the exemption is not
+   # just suppressing every conflict.
+   #
+   # Scenario 12: a clib dependency whose @version in the URL is redundant,
+   # because the branch already selects the source. "clib:user/repo@mulle" with
+   # branch "mulle" and "clib:user/repo" with branch "mulle" fetch the same
+   # source (think of libbacktrace), so they are not a conflict.
+   #
+   log_verbose "Scenario 11/12: platform-excluded and redundant-clib conflicts"
+
+   local normalizeddirectory
+   local normalizedotherplatform
+
+   case "${MULLE_UNAME}" in
+      windows|mingw)
+         normalizedotherplatform='linux'
+      ;;
+
+      *)
+         normalizedotherplatform='windows'
+      ;;
+   esac
+
+   r_make_tmp_directory || fail "could not make a directory for the normalized project"
+   normalizeddirectory="${RVAL}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${normalizeddirectory}" \
+                    --project-name "NormalizedDoctorTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the normalized project failed"
+
+   (
+      cd "${normalizeddirectory}" &&
+      mulle-sourcetree -s add --nodetype git --address pa "file:///repos/pa" &&
+      mulle-sourcetree -s add --nodetype git --address pb "file:///repos/pb" &&
+      mulle-sourcetree -s add --nodetype git --address pc "file:///repos/pc" &&
+      mulle-sourcetree -s add --nodetype git --address pd "file:///repos/pd" &&
+      mulle-sourcetree -s add --nodetype git --address pe "file:///repos/pe" &&
+      mulle-sourcetree -s add --nodetype git --address pf "file:///repos/pf"
+   ) || fail "dependency add pa..pf failed"
+
+   # winmixed: one active and one platform-excluded definition.
+   write_stash_config "${normalizeddirectory}/stash" "pa" \
+      'winmixed;git;;a0000000-0000-0000-0000-000000000001;file:///repos/winmixed-active;;;;'
+
+   write_stash_config "${normalizeddirectory}/stash" "pb" \
+      "winmixed;git;only-platform-${normalizedotherplatform};a0000000-0000-0000-0000-000000000002;file:///repos/winmixed-other;;;;"
+
+   # clibmixed: a redundant @version in one of the two URLs.
+   write_stash_config "${normalizeddirectory}/stash" "pc" \
+      'clibmixed;clib;no-all-load;c0000000-0000-0000-0000-000000000001;clib:user/repo@mulle;mulle;1.0.0;clibmode=copy'
+
+   write_stash_config "${normalizeddirectory}/stash" "pd" \
+      'clibmixed;clib;no-all-load;c0000000-0000-0000-0000-000000000002;clib:user/repo;mulle;1.0.0;clibmode=copy'
+
+   # realconflict: a genuine conflict that must survive the exemptions.
+   write_stash_config "${normalizeddirectory}/stash" "pe" \
+      'realconflict;git;;e0000000-0000-0000-0000-000000000001;file:///repos/realconflict;;1.0.0;;'
+
+   write_stash_config "${normalizeddirectory}/stash" "pf" \
+      'realconflict;git;;e0000000-0000-0000-0000-000000000002;file:///repos/realconflict;;2.0.0;;'
+
+   output="`( cd "${normalizeddirectory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_no_match 'Conflicting inherited dependency "winmixed"' "${output}" \
+      "doctor reported a platform-excluded definition as a conflict"
+   expect_no_match 'Conflicting inherited dependency "clibmixed"' "${output}" \
+      "doctor reported a redundant clib @version as a conflict"
+   expect_match 'Conflicting inherited dependency "realconflict"' "${output}" \
+      "doctor did not report a genuine inherited conflict"
+
+   chmod -R u+w "${normalizeddirectory}" 2>/dev/null
+   rmdir_safer "${normalizeddirectory}"
 
    #
    # Help documents the new options.
@@ -288,6 +667,8 @@ ${output}"
    output="`( cd "${directory}" && run_mulle_sde -s dependency doctor help ) 2>&1`" || :
    expect_match '--strict' "${output}" \
       "doctor help does not document --strict"
+   expect_match '--no-fetch' "${output}" \
+      "doctor help does not document --no-fetch"
    expect_match '--no-tips' "${output}" \
       "doctor help does not document --no-tips"
    expect_match '--no-uuid' "${output}" \

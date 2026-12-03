@@ -1,0 +1,194 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+#
+# Verify `product` discovery:
+#
+#  - an executable project reports every executable it produced (recorded in
+#    the .motd file), not just the one named after PROJECT_NAME. A demo builds
+#    several executables; the command used to only report the PROJECT_NAME one
+#    (and even that twice, once per kitchen layout).
+#  - products are ordered by modification time, newest first.
+#  - a project type that isn't specifically known falls back to library
+#    discovery.
+#
+# The build environment is mocked with fake `mulle-sde`/`mulle-craft`/
+# `mulle-platform`, so this test needs no compiler and no crafted project.
+#
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local repo_dir
+   local directory
+   local fakebin
+   local kitchen
+   local output
+
+   repo_dir="$(cd "$(dirname "$0")/../.." && pwd -P)"
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   fakebin="${directory}/bin"
+   kitchen="${directory}/kitchen/Debug"
+
+   mkdir_if_missing "${fakebin}"
+   mkdir_if_missing "${kitchen}"
+
+   #
+   # Two produced executables. "alpha" is stale, "beta" was built later.
+   #
+   exekutor printf "alpha\n" > "${kitchen}/alpha"
+   exekutor printf "beta\n" > "${kitchen}/beta"
+   exekutor chmod +x "${kitchen}/alpha" "${kitchen}/beta"
+   exekutor touch -t 202001010000 "${kitchen}/alpha"
+   exekutor touch -t 202101010000 "${kitchen}/beta"
+
+   #
+   # The build records the actual products in .motd (three leading blanks
+   # before the path, as `Motd` emits them).
+   #
+   cat > "${kitchen}/.motd" <<EOF
+Run your executable:
+   ${kitchen}/alpha
+Run your executable:
+   ${kitchen}/beta
+EOF
+
+   cat > "${fakebin}/mulle-sde" <<'EOF'
+#! /bin/sh
+case "$*" in
+   *"env get PROJECT_TYPE"*)
+      printf '%s\n' "executable"
+   ;;
+
+   *"kitchen-dir"*)
+      printf '%s\n' "${FAKE_KITCHEN}"
+   ;;
+
+   *)
+      exit 1
+   ;;
+esac
+EOF
+
+   cat > "${fakebin}/mulle-craft" <<'EOF'
+#! /bin/sh
+printf '%s\n' "${FAKE_KITCHEN}"
+EOF
+
+   cat > "${fakebin}/mulle-platform" <<'EOF'
+#! /bin/sh
+printf '%s\n' \
+   'MULLE_PLATFORM_LIBRARY_PREFIX="lib"' \
+   'MULLE_PLATFORM_LIBRARY_SUFFIX_STATIC=".a"' \
+   'MULLE_PLATFORM_LIBRARY_SUFFIX_DYNAMIC=".so"' \
+   'MULLE_PLATFORM_FRAMEWORK_PREFIX=""' \
+   'MULLE_PLATFORM_FRAMEWORK_SUFFIX=".framework"'
+EOF
+
+   chmod +x "${fakebin}/mulle-sde" "${fakebin}/mulle-craft" "${fakebin}/mulle-platform"
+
+   PROJECT_NAME="demo"
+   MULLE_UNAME="linux"
+   OPTION_CONFIGURATION=""
+   FAKE_KITCHEN="${kitchen}"
+   PATH="${fakebin}:${PATH}"
+   export PROJECT_NAME MULLE_UNAME OPTION_CONFIGURATION FAKE_KITCHEN PATH
+
+   . "${repo_dir}/src/mulle-sde-product.sh"
+
+   #
+   # Executable discovery reports both produced executables (motd order)
+   #
+   PROJECT_TYPE="executable"
+   export PROJECT_TYPE
+
+   sde::product::r_product_paths
+   output="${RVAL}"
+   [ "${output}" = "${kitchen}/alpha
+${kitchen}/beta" ] || \
+      fail "r_product_paths did not report all produced executables:
+${output}"
+
+   #
+   # A preferred name selects one of them
+   #
+   sde::product::r_product_paths beta
+   output="${RVAL}"
+   [ "${output}" = "${kitchen}/beta" ] || \
+      fail "r_product_paths did not honor a preferred executable name:
+${output}"
+
+   #
+   # list lists all products, most recently built first
+   #
+   output="`sde::product::list_main`"
+   [ "${output}" = "${kitchen}/beta
+${kitchen}/alpha" ] || \
+      fail "list_main did not order products newest first:
+${output}"
+
+   #
+   # list --1 returns only the most recently built product
+   #
+   output="`sde::product::list_main --1`"
+   [ "${output}" = "${kitchen}/beta" ] || \
+      fail "list_main --1 did not return the freshest product:
+${output}"
+
+   #
+   # bare `mulle-sde product` lists all products, newest first
+   #
+   output="`sde::product::main`"
+   [ "${output}" = "${kitchen}/beta
+${kitchen}/alpha" ] || \
+      fail "bare product did not list all products newest first:
+${output}"
+
+   #
+   # A framework project looks for <prefix><name><suffix> in a framework
+   # searchpath
+   #
+   exekutor mkdir -p "${kitchen}/demo.framework"
+
+   PROJECT_TYPE="framework"
+   export PROJECT_TYPE
+
+   sde::product::r_product_paths
+   output="${RVAL}"
+   [ "${output}" = "${kitchen}/demo.framework" ] || \
+      fail "framework project did not report its framework product:
+${output}"
+
+   #
+   # An unknown project type falls back to library discovery
+   #
+   exekutor printf "lib\n" > "${kitchen}/libdemo.a"
+
+   PROJECT_TYPE="something-else"
+   export PROJECT_TYPE
+
+   sde::product::r_product_paths
+   output="${RVAL}"
+   [ "${output}" = "${kitchen}/libdemo.a" ] || \
+      fail "unknown project type did not fall back to library discovery:
+${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+main "$@"

@@ -1144,6 +1144,8 @@ ${C_RESET}`sort -u <<< "${targets}" | sed 's/^/   /'`
    .do
       if [ ! -z "${domain}" ]
       then
+         log_verbose "Clean ${domain}"
+
          functionname="sde::clean::${domain}"
          target="${domain#@}"
          if [ "${target}" = "${domain}" ] && shell_is_function "${functionname}"

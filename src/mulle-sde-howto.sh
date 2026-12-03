@@ -3855,9 +3855,31 @@ sde::howto::search()
 }
 
 
+#
+# `apropos` is kept as a compatibility alias. It no longer does its own
+# keyword scan, but redirects to `mulle-sde search`, which is backed by the
+# search index and finds more than a keyword scan ever did.
+#
 sde::howto::apropos()
 {
    log_entry "sde::howto::apropos" "$@"
+
+   include "sde::search"
+   include "sde::inspect"
+
+   log_info "\`apropos\` is deprecated, using \`mulle-sde search --howto\` instead"
+
+   sde::search::query_main --howto "$@"
+}
+
+
+#
+# The original keyword implementation. Only used as a fallback by
+# `sde::search::fallback_query`, when the search index is unavailable.
+#
+sde::howto::_apropos()
+{
+   log_entry "sde::howto::_apropos" "$@"
 
    local question
 

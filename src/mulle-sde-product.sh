@@ -39,8 +39,8 @@ sde::product::usage()
 Usage:
    ${MULLE_USAGE_NAME} product [options] <command>
 
-   Find the product (library/executable) of \`mulle-sde craft\`.
-   If there are  multiple products the most recently built one will be used.
+   Find the products (library/executable) of \`mulle-sde craft\`.
+   They are listed with the most recently built product first.
    Searchpath shows the places products of a certain type are expected to
    show up. See \`${MULLE_USAGE_NAME} product searchpath help\` for more info.
 
@@ -192,8 +192,16 @@ sde::product::r_executables()
    fi
 
    local kitchen_dir
+   local configuration
 
-   kitchen_dir="`rexekutor mulle-sde kitchen-dir`"
+   configuration="${OPTION_CONFIGURATION:-}"
+
+   if [ -z "${configuration}" ]
+   then
+      kitchen_dir="`rexekutor mulle-sde kitchen-dir`"
+   else
+      kitchen_dir="`rexekutor mulle-sde kitchen-dir --configuration "${configuration}"`"
+   fi
 
    log_setting "kitchen_dir: ${kitchen_dir}"
 
@@ -476,6 +484,28 @@ sde::product::r_least_recently_changed_file()
 }
 
 
+sde::product::r_products_by_recency()
+{
+   log_entry "sde::product::r_products_by_recency" "$@"
+
+   local candidates="$1"
+
+   local candidate
+   local sortlines
+   local timestamp
+
+   .foreachline candidate in ${candidates}
+   .do
+      timestamp="`modification_timestamp "${candidate}" `"
+      r_add_line "${sortlines}" "${timestamp} ${candidate}"
+      sortlines="${RVAL}"
+   .done
+
+   # sort numerically by the leading timestamp, newest first
+   RVAL="`sort -rn <<< "${sortlines}" | sed -e 's/^[0-9][0-9]* //'`"
+}
+
+
 sde::product::r_product_paths()
 {
    log_entry "sde::product::r_product_paths" "$@"
@@ -500,9 +530,45 @@ sde::product::r_product_paths()
 
    local type
    local filenames
+   local candidates
 
    case "${PROJECT_TYPE}" in
-      library)
+      executable)
+         #
+         # An executable project can build more than one executable, a demo
+         # for example. The build records the actual products in .motd files,
+         # so use those. Searching for PROJECT_NAME would miss everything but
+         # the main executable.
+         #
+         sde::product::r_executables "$1"
+         candidates="${RVAL}"
+
+         if sde::product::r_preferred_executable_names "${candidates}" "$@"
+         then
+            log_debug "returns preferred executable: ${RVAL}"
+            return 0
+         fi
+
+         RVAL="${candidates}"
+         log_debug "returns: ${RVAL}"
+         return 0
+      ;;
+
+      none)
+         log_info "Project type \"none\" builds no product"
+         RVAL=
+         return
+      ;;
+
+      framework)
+         type="framework"
+         filenames="${MULLE_PLATFORM_FRAMEWORK_PREFIX}${PROJECT_NAME}${MULLE_PLATFORM_FRAMEWORK_SUFFIX}"
+      ;;
+
+      *)
+         #
+         # library, and anything else we don't know about
+         #
          type="library"
          filenames=${MULLE_PLATFORM_LIBRARY_PREFIX}"${PROJECT_NAME}${MULLE_PLATFORM_LIBRARY_SUFFIX_STATIC}"
 
@@ -513,21 +579,6 @@ sde::product::r_product_paths()
                filenames=${filenames}:${MULLE_PLATFORM_LIBRARY_PREFIX}"${PROJECT_NAME}d${MULLE_PLATFORM_LIBRARY_SUFFIX_STATIC}"
             ;;
          esac
-      ;;
-
-      executable)
-         type="binary"
-         filenames="${PROJECT_NAME}${MULLE_PLATFORM_EXECUTABLE_SUFFIX}"
-      ;;
-
-      none)
-         log_info "Project type \"none\" builds no product"
-         RVAL=
-         return
-      ;;
-
-      *)
-         fail "Project type \"${PROJECT_TYPE}\" is unsupported by this command"
       ;;
    esac
 
@@ -541,8 +592,6 @@ sde::product::r_product_paths()
    searchpath="${RVAL}"
    log_debug "searchpath: ${searchpath}"
 
-   local candidates
-
    .foreachpath filepath in ${searchpath}
    .do
       .foreachpath filename in ${filenames}
@@ -555,24 +604,6 @@ sde::product::r_product_paths()
          fi
       .done
    .done
-
-   # if we don't find a prime candidate and its an executable, we might be 
-   # in "demos", where there are multiple candidates
-   if [ -z "${candidates}" -a "${PROJECT_TYPE}" = 'executable' ]
-   then
-      sde::product::r_executables "$1"
-      candidates="${RVAL}"
-
-      if sde::product::r_preferred_executable_names "${candidates}" "$@"
-      then
-         log_debug "returns preferred executable: ${RVAL}"
-         return 0
-      fi
-
-      RVAL="${candidates}"
-      log_debug "returns: ${RVAL}"
-      return 0
-   fi
 
    if [ -z "${candidates}" ]
    then
@@ -620,6 +651,10 @@ sde::product::list_main()
    if [ "${OPTION_ALL}" != 'YES' ]
    then
       sde::product::r_least_recently_changed_file "${filepaths}"
+      filepaths="${RVAL}"
+   else
+      # the usage promises the most recently built product first
+      sde::product::r_products_by_recency "${filepaths}"
       filepaths="${RVAL}"
    fi
 

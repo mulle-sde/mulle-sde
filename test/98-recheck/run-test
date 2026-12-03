@@ -2,12 +2,21 @@
 
 [ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
 
+NO_COLOR=YES
+export NO_COLOR
+
 ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
 MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
 export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
 . "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
 . "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
 ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+TEST_DIR="`dirname "$0"`"
+PROJECT_DIR="$( cd "${TEST_DIR}/../.." ; pwd -P)"
+
+. "${PROJECT_DIR}/src/mulle-sde-platform.sh" || exit 1
+. "${PROJECT_DIR}/src/mulle-sde-craft.sh" || exit 1
 
 
 run_mulle_sde()
@@ -37,6 +46,110 @@ Expected pattern: ${pattern}
 Actual:   ${actual}"
       ;;
    esac
+}
+
+
+expect_exact_lines()
+{
+   local expected="$1"
+   local actual="$2"
+   local description="$3"
+
+   if [ "${actual}" != "${expected}" ]
+   then
+      fail "${description}
+Expected:
+${expected}
+Actual:
+${actual}"
+   fi
+}
+
+
+test_clean_domain_log()
+{
+   local directory
+   local output
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   RECHECK_LOG="${directory}/clean.log"
+   export RECHECK_LOG
+   remove_file_if_present "${RECHECK_LOG}"
+
+   include "sde::clean"
+
+   sde::clean::main()
+   {
+      printf '%s\n' "clean-main:$*" >> "${RECHECK_LOG}"
+   }
+
+   MULLE_SDE_CLEAN_DEFAULT=""
+
+   output="`sde::craft::perform_clean_if_needed 0 YES 2>&1`" \
+      || fail "perform_clean_if_needed failed"
+   expect_match "Clean default" "${output}" "clean should name the default domain"
+   expect_exact_lines 'clean-main:--no-test default' "$(cat "${RECHECK_LOG}")" \
+                      "clean should get the default domain"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+test_recheck_sequence()
+{
+   local directory
+   local fakebin
+   local log
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   fakebin="${directory}/bin"
+   log="${directory}/recheck.log"
+
+   mkdir_if_missing "${fakebin}"
+
+   cat > "${fakebin}/mulle-craft" <<'EOF'
+#! /bin/sh
+printf '%s\n' 'syntax-check' >> "${RECHECK_LOG}"
+EOF
+   chmod +x "${fakebin}/mulle-craft"
+
+   MULLE_CRAFT="${fakebin}/mulle-craft"
+   RECHECK_LOG="${log}"
+   MULLE_TECHNICAL_FLAGS=""
+   MULLE_CRAFT_PLATFORMS=""
+   MULLE_UNAME="linux"
+   DEPENDENCY_DIR=""
+   MULLE_CRAFT_DEPENDENCY_DIR=""
+   export MULLE_CRAFT RECHECK_LOG MULLE_TECHNICAL_FLAGS
+   export MULLE_CRAFT_PLATFORMS MULLE_UNAME
+   export DEPENDENCY_DIR MULLE_CRAFT_DEPENDENCY_DIR
+
+   remove_file_if_present "${log}"
+
+   sde::craft::perform_clean_if_needed()
+   {
+      printf '%s\n' "clean:$2" >> "${RECHECK_LOG}"
+   }
+
+   sde::craft::main()
+   {
+      printf '%s\n' "craftorder:$*" >> "${RECHECK_LOG}"
+   }
+
+   sde::craft::check --tidy || fail "check --tidy failed"
+
+   expect_exact_lines 'clean:TIDY
+craftorder:--no-clean craftorder
+syntax-check' "$(cat "${log}")" \
+      "recheck should clean tidy, recraft dependencies, then syntax-check"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
 }
 
 
@@ -87,6 +200,9 @@ main()
       output="`run_mulle_sde -n -lx recheck 2>&1`" || :
       expect_match "tidy" "${output}" "recheck should clean tidy"
       expect_match "project --syntax-check" "${output}" "recheck should syntax-check the project"
+
+      test_clean_domain_log
+      test_recheck_sequence
 
       log_info "----- ALL PASSED -----"
    ) || exit 1

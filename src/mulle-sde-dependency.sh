@@ -1392,6 +1392,84 @@ ${C_RESET_BOLD}Example: mulle-sde dep list --json --raw"
 
 
 
+#   r_compat_channel_tag <repo-spec>
+#
+#   Resolve the given repository's current release once and derive the moving
+#   compatibility channel tag (the "epoch") from it. This mirrors the MAX
+#   boundary rule used by mulle-project-versioncheck, so that the tag a consumer
+#   pins agrees with the tag a producer moves:
+#
+#      0.x.y  -> latest-0.x        a.b.c  -> latest-a   (a != 0)
+#
+#   <repo-spec> may be a full URL or a bare github "user/repo" pair. The tag is
+#   returned in RVAL. On any failure this falls back to plain "latest" (the
+#   historical behaviour), so an add is never failed by resolution problems.
+#
+sde::dependency::r_compat_channel_tag()
+{
+   log_entry "sde::dependency::r_compat_channel_tag" "$@"
+
+   local spec="$1"
+   local latest_url
+   local version
+   local major
+   local minor
+
+   RVAL="latest"
+
+   case "${spec}" in
+      ""|*://*)
+      ;;
+
+      */*)
+         spec="https://github.com/${spec}"
+      ;;
+
+      *)
+         return 0
+      ;;
+   esac
+
+   if ! latest_url="`rexekutor "${MULLE_DOMAIN:-mulle-domain}" \
+                             ${MULLE_TECHNICAL_FLAGS} \
+                             ${MULLE_DOMAIN_FLAGS} \
+                          resolve --latest "${spec}" '*' `"
+   then
+      log_verbose "Could not resolve a latest version for \"${spec}\""
+      return 0
+   fi
+
+   # harvest the tag from e.g. .../archive/<tag>.tar.gz (or /refs/tags/<tag>)
+   version="${latest_url##*/archive/}"
+   version="${version#refs/tags/}"
+   version="${version%.tar.gz}"
+   version="${version%.tgz}"
+   version="${version%.zip}"
+   version="${version##*/}"
+
+   major="${version%%.*}"
+   minor="${version#*.}"
+   minor="${minor%%.*}"
+
+   case "${major}" in
+      ""|*[!0-9]*)
+         log_verbose "Could not derive an epoch from \"${version}\""
+         return 0
+      ;;
+   esac
+
+   if [ "${major}" -eq 0 ]
+   then
+      RVAL="latest-${major}.${minor}"
+   else
+      RVAL="latest-${major}"
+   fi
+   return 0
+}
+
+
+
+
 sde::dependency::add_main()
 {
    log_entry "sde::dependency::add_main" "$@"
@@ -1772,11 +1850,13 @@ sde::dependency::add_main()
             user="${RVAL}"
 
             nodetype="tar"
-            tag="latest"
             domain="${domain:-github}"
 
             r_basename "${originalurl}"
             repo="${repo:-${RVAL}}"
+
+            sde::dependency::r_compat_channel_tag "${user}/${repo}"
+            tag="${RVAL}"
             break
          done
          IFS="${DEFAULT_IFS}"
@@ -1845,7 +1925,11 @@ mulle-concurrent|MulleEOF|MulleWeb|MulleFoundation|MulleUI)
                            url="${originalurl}"
                         else
                            nodetype="tar"
-                           tag="${tag:-latest}"
+                           if [ -z "${tag}" ]
+                           then
+                              sde::dependency::r_compat_channel_tag "${user}/${repo}"
+                              tag="${RVAL}"
+                           fi
                            url="https://github.com/${user}/${repo:-$url}/archive/\${MULLE_TAG}.tar.gz"
                         fi
                      ;;
@@ -1933,7 +2017,11 @@ mulle-concurrent|MulleEOF|MulleWeb|MulleFoundation|MulleUI)
             mulle*)
                case "${scm}" in
                   tar|zip)
-                     tag="${tag:-latest}"
+                     if [ -z "${tag}" ]
+                     then
+                        sde::dependency::r_compat_channel_tag "${guessed_user}/${guessed_repo}"
+                        tag="${RVAL}"
+                     fi
                   ;;
                esac
             ;;
@@ -3082,19 +3170,37 @@ Usage:
    Diagnose the sourcetree for duplicate and superfluous dependencies.
 
    The doctor walks the complete sourcetree, including the sourcetrees of
-   fetched dependencies. It reports:
+   the dependencies. When the walk finds dependencies that are not fetched
+   yet, it fetches them and walks again, so that the diagnosis is
+   authoritative. It reports:
 
       * direct dependencies that are also inherited from another dependency
-        (the direct entry is usually superfluous)
-      * inherited dependencies that different parents define differently
+        (the direct entry is usually superfluous). An embedded or header-only
+        dependency (marked no-actual-build or no-actual-link) is exempt,
+        because declaring it directly is what embeds it.
+      * inherited dependencies that different parents define differently.
+        A definition that is excluded on this platform (only-platform-* /
+        no-platform-*) is not part of the diagnosis, and a clib URL whose
+        @version is already selected by the branch is not a difference.
       * duplicate direct entries
       * duplicate library names where a no-share-shirk amalgamation does not
         come first (it must come first, or the wrong library may be linked)
 
-   The doctor is read-only. It never changes the sourcetree.
+   A project without dependencies (or without a sourcetree at all) has
+   nothing to fetch and is diagnosed as-is. A dependency that is excluded on
+   this platform (such as dlfcn-win32 on Linux) is never fetched, so it is
+   not mistaken for an unfetched dependency.
+
+   If dependencies could not be fetched, the doctor says so and does not
+   claim a clean bill of health, because the diagnosis would be incomplete.
+
+   The doctor is read-only with respect to the sourcetree. It never changes
+   the sourcetree itself, only the fetched dependency stash.
 
 Options:
    --strict    : exit with a non-zero status if any issue is found
+   --no-fetch  : do not fetch missing dependencies (the diagnosis may then
+                 be incomplete)
    --no-tips   : do not print the tips (tips only appear in vibecoding mode
                  and only when issues were found)
    --no-uuid   : do not print UUIDs in the report
@@ -3105,9 +3211,189 @@ Options:
 Examples:
    ${MULLE_USAGE_NAME} dependency doctor
    ${MULLE_USAGE_NAME} dependency doctor --strict
+   ${MULLE_USAGE_NAME} dependency doctor --no-fetch
    ${MULLE_USAGE_NAME} dependency doctor -- --configuration Release
 EOF
    exit 1
+}
+
+
+#
+#   Walk the sourcetree for the doctor and write the tab-separated node
+#   records to <tmpfile>. Extra arguments are passed through to
+#   `mulle-sourcetree walk` (from the user's `-- ...`).
+#
+sde::dependency::doctor_walk()
+{
+   log_entry "sde::dependency::doctor_walk" "$@"
+
+   local tmpfile="$1"
+
+   shift
+
+   local callback
+   local will_descend_callback
+
+   callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}" "$([ -e "${NODE_FILENAME}" ] && echo 1 || echo 0)"'
+
+   #
+   # --no-dedupe disables the visited-set, which is what normally stops the
+   # walker from recursing into a sourcetree config that lists its own node.
+   # Without this guard such a self-referential node would be descended into
+   # until the shell function nesting limit is hit. The node is still visited
+   # once, so that the analysis below can report it.
+   #
+   will_descend_callback='sde_dependency_doctor_will_descend() { [ "${_address}" = "${WALK_PARENT}" ] && return 1; return 0; }'
+
+   "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+      --virtual-root \
+      ${MULLE_TECHNICAL_FLAGS} \
+      --silent-but-warn \
+      walk \
+         --no-dedupe \
+         --pre-order \
+         --no-bequeath \
+         --walk-config \
+         --no-comments \
+         --no-callback-trace \
+         --lenient \
+         --eval-node \
+         --declare-function "${will_descend_callback}" \
+         --will-descend-callback sde_dependency_doctor_will_descend \
+         "$@" \
+         "${callback}" \
+      > "${tmpfile}"
+}
+
+
+#
+#   Emit awk helper functions (to be prepended to an awk program) that decide
+#   whether a sourcetree node would be fetched on the platforms this project
+#   cares about. This mirrors `sourcetree::marks::r_enable` and
+#   `sourcetree::action::r_is_fetchable`, so that the doctor does not mistake a
+#   dependency that is excluded on this platform (say `dlfcn-win32` on Linux,
+#   which carries `only-platform-mingw,only-platform-windows`) for one that
+#   simply was not fetched.
+#
+#   Expects the awk variables `uname` (the host OS) and `platforms` (the colon
+#   separated cross-compile platform list).
+#
+sde::dependency::doctor_awk_marks_functions()
+{
+   cat <<'EOF'
+      function doctor_mark_contain(marks, mark,   n, a, i)
+      {
+         n = split(marks, a, ",")
+         for (i = 1; i <= n; i++)
+            if (a[i] == mark)
+               return 1
+         return 0
+      }
+
+      function doctor_mark_enable(marks, key,   prefix, n, a, i)
+      {
+         if (doctor_mark_contain(marks, "only-" key))
+            return 1
+         if (doctor_mark_contain(marks, "no-" key))
+            return 0
+
+         prefix = key
+         sub(/-[^-]*$/, "", prefix)
+
+         n = split(marks, a, ",")
+         for (i = 1; i <= n; i++)
+            if (a[i] ~ ("^only-" prefix "-"))
+               return 0
+         return 1
+      }
+
+      function doctor_mark_disabled_multi(marks, keys,   n, a, i)
+      {
+         n = split(keys, a, " ")
+         for (i = 1; i <= n; i++)
+            if (!doctor_mark_enable(marks, a[i]))
+               return 1
+         return 0
+      }
+
+      #
+      # A node is part of this platform's dependency graph when its
+      # platform-* marks enable it. This mirrors the ENABLES platform-<uname>
+      # clause that mulle-craft uses to build the craftorder, and is broader
+      # than doctor_is_fetchable (a no-fetch node is still part of the graph).
+      # A node excluded here (only-platform-mingw, only-platform-windows on
+      # Linux, say) must not take part in the diagnosis at all.
+      #
+      function doctor_is_platform_enabled(marks)
+      {
+         return doctor_mark_enable(marks, "platform-" uname)
+      }
+
+      function doctor_is_fetchable(marks,   n, a, i, p)
+      {
+         if (!doctor_mark_enable(marks, "fetch"))
+            return 0
+
+         if (doctor_mark_disabled_multi(marks, "platform-" uname " fetch-platform-" uname))
+         {
+            n = split(platforms, a, ":")
+            for (i = 1; i <= n; i++)
+            {
+               p = a[i]
+               if (p == "")
+                  continue
+               if (doctor_mark_contain(marks, "only-platform-" p))
+                  return 1
+               if (doctor_mark_contain(marks, "only-fetch-platform-" p))
+                  return 1
+               if (!doctor_mark_disabled_multi(marks, "platform-" p " fetch-platform-" p))
+                  return 1
+            }
+            return 0
+         }
+         return 1
+      }
+EOF
+}
+
+
+#
+#   Return 0 if the walk output in <tmpfile> contains a dependency whose
+#   source is not present. Those are exactly the nodes a fetch could still
+#   provide. A self-referential or `no-dependency` node is ignored, as is a
+#   `none` nodetype, because none of them need a stash. A node that is excluded
+#   on this platform (and therefore never fetched) is ignored too.
+#
+sde::dependency::has_unfetched_dependencies()
+{
+   log_entry "sde::dependency::has_unfetched_dependencies" "$@"
+
+   local tmpfile="$1"
+
+   local platforms
+   platforms="${MULLE_SOURCETREE_PLATFORMS:-${MULLE_CRAFT_PLATFORMS}}"
+
+   awk -F '\t' \
+      -v uname="${MULLE_UNAME}" \
+      -v platforms="${platforms}" \
+      "$(sde::dependency::doctor_awk_marks_functions)"'
+      {
+         nodetype = $7
+         marks = $12
+         exists = $14
+         if (nodetype == "" || nodetype == "none")
+            next
+         if (marks ~ /(^|,)no-dependency(,|$)/)
+            next
+         if ($3 == $2)
+            next
+         if (exists != "1" && doctor_is_fetchable(marks)) {
+            found = 1
+            exit
+         }
+      }
+      END { exit(found ? 0 : 1) }
+   ' "${tmpfile}"
 }
 
 
@@ -3115,6 +3401,7 @@ sde::dependency::doctor_main()
 {
    log_entry "sde::dependency::doctor_main" "$@"
 
+   local OPTION_FETCH='YES'
    local OPTION_NO_TIPS='NO'
    local OPTION_NO_UUID='NO'
    local OPTION_STRICT='NO'
@@ -3129,6 +3416,10 @@ sde::dependency::doctor_main()
 
          --strict)
             OPTION_STRICT='YES'
+         ;;
+
+         --no-fetch)
+            OPTION_FETCH='NO'
          ;;
 
          --no-tips)
@@ -3158,7 +3449,7 @@ sde::dependency::doctor_main()
    done
 
    local analysis
-   local callback
+   local fetch_rc
    local rc
    local show_uuid
    local tmpfile
@@ -3172,24 +3463,7 @@ sde::dependency::doctor_main()
    r_make_tmp_file "mulle-sde-dependency-doctor" || return 1
    tmpfile="${RVAL}"
 
-   callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}"'
-
-   "${MULLE_SOURCETREE:-mulle-sourcetree}" \
-      --virtual-root \
-      ${MULLE_TECHNICAL_FLAGS} \
-      --silent-but-warn \
-      walk \
-         --no-dedupe \
-         --pre-order \
-         --no-bequeath \
-         --walk-config \
-         --no-comments \
-         --no-callback-trace \
-         --lenient \
-         --eval-node \
-         ${WALK_ARGS} \
-         "${callback}" \
-      > "${tmpfile}"
+   sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
    rc=$?
 
    if [ $rc -ne 0 ]
@@ -3198,14 +3472,81 @@ sde::dependency::doctor_main()
       return $rc
    fi
 
+   #
+   # Fetch missing dependencies, so that the walk can descend into their
+   # sourcetrees and the diagnosis is authoritative. Only fetch when the walk
+   # actually found a dependency that is not there yet: for an absent or empty
+   # sourcetree there is nothing to fetch, and fetching would only produce
+   # noise (or, worse, an error). Run the fetch in a subshell, so that a
+   # failing fetch (offline, bad URL) does not abort the doctor: the unfetched
+   # dependencies are reported below instead.
+   #
+   if [ "${OPTION_FETCH}" = 'YES' -a "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" != 'YES' ] &&
+      sde::dependency::has_unfetched_dependencies "${tmpfile}"
+   then
+      if [ "${MULLE_SDE_FETCH:-}" = 'NO' ]
+      then
+         log_verbose "Fetching is disabled by environment MULLE_SDE_FETCH"
+      else
+         include "sde::fetch"
+
+         log_info "Dependencies are missing, fetching them first"
+
+         fetch_rc=0
+         ( sde::fetch::main --quick-check --no-reflect ) || fetch_rc=$?
+
+         if [ ${fetch_rc} -ne 0 ]
+         then
+            log_warning "Could not fetch all dependencies; the diagnosis may be incomplete"
+         fi
+
+         #
+         # Walk again, now that the dependencies are (hopefully) present.
+         #
+         sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
+         rc=$?
+
+         if [ $rc -ne 0 ]
+         then
+            remove_file_if_present "${tmpfile}"
+            return $rc
+         fi
+      fi
+   fi
+
    printf '%s\n' "mulle-sde dependency doctor"
 
-   analysis="$(awk -F '\t' -v show_uuid="${show_uuid}" '
+   local platforms
+
+   platforms="${MULLE_SOURCETREE_PLATFORMS:-${MULLE_CRAFT_PLATFORMS}}"
+
+   analysis="$(awk -F '\t' \
+      -v show_uuid="${show_uuid}" \
+      -v uname="${MULLE_UNAME}" \
+      -v platforms="${platforms}" \
+      "$(sde::dependency::doctor_awk_marks_functions)"'
       BEGIN {
          FS = "\t"
          issue_count = 0
          address_count = 0
          bname_count = 0
+         self_count = 0
+         unfetched_count = 0
+      }
+
+      #
+      # The effective source of a clib node is "repo@<branch>": the clib
+      # fetchers replace the version embedded in the URL with the branch as
+      # soon as a branch is given (fetch::plugin::clib::checkout_project and
+      # checkout_project_copy both do this). So "clib:user/repo@mulle" and
+      # "clib:user/repo" with branch "mulle" fetch exactly the same source.
+      # Compare them through this normal form, so a merely redundant @version
+      # does not look like a conflict.
+      #
+      function doctor_source_url(nodetype, url, branch) {
+         if (nodetype == "clib" && branch != "")
+            sub(/@[^@]*$/, "", url)
+         return url
       }
 
       function describe(i,   s) {
@@ -3227,6 +3568,20 @@ sde::dependency::doctor_main()
          return "from \"" rec_parent[i] "\": " rec_address[i] " (" describe(i) ")"
       }
 
+      #
+      # The walk runs with --no-dedupe, so a node reachable by more than one
+      # path is visited (and therefore reported) many times. Only print each
+      # distinct parent/definition pair once, otherwise the report is an
+      # unreadable wall of identical lines.
+      #
+      function print_unique_inherited(addr, i,   key) {
+         key = addr "|" rec_parent[i] "|" describe(i)
+         if (key in printed_inherited)
+            return
+         printed_inherited[key] = 1
+         print "      from \"" rec_parent[i] "\": " describe(i)
+      }
+
       {
          level = $1
          parent = $2
@@ -3241,10 +3596,21 @@ sde::dependency::doctor_main()
          fetchoptions = $11
          marks = $12
          userinfo = $13
+         exists = $14
 
          if (nodetype == "" || nodetype == "none")
             next
          if (marks ~ /(^|,)no-dependency(,|$)/)
+            next
+
+         #
+         # A node that is excluded on this platform is not part of the
+         # dependency graph here (think of the tar "dlfcn-win32" with
+         # only-platform-mingw,only-platform-windows on Linux), so it must not
+         # be diagnosed either. Otherwise its definition looks like a conflict
+         # with the definition that actually applies.
+         #
+         if (!doctor_is_platform_enabled(marks))
             next
 
          n = ++total
@@ -3261,7 +3627,27 @@ sde::dependency::doctor_main()
          rec_fetchoptions[n] = fetchoptions
          rec_marks[n] = marks
          rec_userinfo[n] = userinfo
-         rec_sig[n] = nodetype "|" url "|" tag "|" branch "|" fetchoptions
+         rec_sig[n] = nodetype "|" doctor_source_url(nodetype, url, branch) "|" tag "|" branch "|" fetchoptions
+
+         #
+         # A dependency whose source is not present in the stash could not be
+         # walked, so its own dependencies are invisible to the analysis. Only
+         # count it once, so the report stays readable when the tree is shared.
+         # A node that is excluded on this platform is never fetched, so it is
+         # not an unfetched dependency.
+         #
+         if (exists != "1" && doctor_is_fetchable(marks) && !(address in unfetched_seen))
+         {
+            unfetched_seen[address] = 1
+            unfetched_list[++unfetched_count] = n
+         }
+
+         #
+         # a node whose address equals its parent is listed in its own
+         # sourcetree config: a malformed or stale configuration
+         #
+         if (level > 0 && address == parent)
+            self_list[++self_count] = n
 
          if (filename != "")
             bname = filename
@@ -3271,6 +3657,15 @@ sde::dependency::doctor_main()
 
          rec_bname[n] = bname
          rec_shirk[n] = (marks ~ /(^|,)no-share-shirk(,|$)/) ? 1 : 0
+
+         #
+         # An embedded or header-only dependency is not actually built or
+         # linked (see no-actual-build / no-actual-link). Such nodes are
+         # deliberately declared directly, even when they are also reachable
+         # transitively, so they must not be reported as superfluous.
+         #
+         rec_embedded[n] = (marks ~ /(^|,)no-actual-build(,|$)/ ||
+                            marks ~ /(^|,)no-actual-link(,|$)/) ? 1 : 0
 
          if (!(address in seen)) {
             seen[address] = 1
@@ -3312,14 +3707,26 @@ sde::dependency::doctor_main()
                print "   Remove the duplicate entries with `mulle-sourcetree remove <uuid>`."
             }
 
-            if (direct_count >= 1 && inherited_count >= 1) {
+            #
+            # An embedded or header-only dependency (no-actual-build or
+            # no-actual-link) is deliberately declared directly, even when it is
+            # also reachable transitively. Reporting it as superfluous would
+            # advise removing the very entry that embeds it.
+            #
+            embedded_direct = 0
+            for (k = 1; k <= direct_count; k++) {
+               if (rec_embedded[direct[k]])
+                  embedded_direct = 1
+            }
+
+            if (direct_count >= 1 && inherited_count >= 1 && !embedded_direct) {
                issue_count++
                print ""
                print "Superfluous direct dependency \"" addr "\":"
                print "   The project lists \"" addr "\" directly, but it is also inherited:"
                for (k = 1; k <= inherited_count; k++) {
                   i = inherited[k]
-                  print "      from \"" rec_parent[i] "\": " describe(i)
+                  print_unique_inherited(addr, i)
                }
                for (k = 1; k <= direct_count; k++) {
                   i = direct[k]
@@ -3367,7 +3774,7 @@ sde::dependency::doctor_main()
                   print "   Different parents request different definitions:"
                   for (k = 1; k <= inherited_count; k++) {
                      i = inherited[k]
-                     print "      from \"" rec_parent[i] "\": " describe(i)
+                     print_unique_inherited(addr, i)
                   }
                   print "   Align the definitions with `mulle-sde dependency set` or"
                   print "   `mulle-sde dependency mark`."
@@ -3412,15 +3819,44 @@ sde::dependency::doctor_main()
             }
          }
 
-         if (issue_count == 0) {
+         for (s = 1; s <= self_count; s++) {
+            i = self_list[s]
+            issue_count++
+            print ""
+            print "Self-referential dependency \"" rec_address[i] "\":"
+            print "   The sourcetree config of \"" rec_address[i] "\" lists its own node:"
+            print "      " describe(i)
+            if (show_uuid)
+               print "      uuid: " rec_uuid[i]
+            print "   This is a malformed or stale sourcetree config and should be fixed."
+         }
+
+         if (unfetched_count > 0) {
+            print ""
+            print "Unfetched dependencies (their subtrees could not be walked):"
+            for (s = 1; s <= unfetched_count; s++) {
+               i = unfetched_list[s]
+               if (rec_parent[i] == ".")
+                  print "   " rec_address[i] " (from the project)"
+               else
+                  print "   " rec_address[i] " (from \"" rec_parent[i] "\")"
+            }
+            print "   Fetch them with `mulle-sde fetch` and run the doctor again,"
+            print "   otherwise this diagnosis is not authoritative."
+         }
+
+         if (issue_count == 0 && unfetched_count == 0) {
             print ""
             print "No issues found."
          } else {
             print ""
-            print "Found " issue_count " issue(s)."
+            if (issue_count > 0)
+               print "Found " issue_count " issue(s)."
+            if (unfetched_count > 0)
+               print "The diagnosis is incomplete: " unfetched_count " dependency(ies) could not be fetched."
          }
 
-         if (issue_count > 0)
+         if (issue_count > 0 || unfetched_count > 0)
             exit 1
          exit 0
       }
@@ -3453,6 +3889,13 @@ sde::dependency::doctor_main()
          *"Conflicting inherited dependency"*)
             tips="${tips}
    ${C_INFO}mulle-sde dependency set${C_RESET}       : align the conflicting definitions"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Unfetched dependenc"*)
+            tips="${tips}
+   ${C_INFO}mulle-sde fetch${C_RESET}               : fetch the missing dependencies"
          ;;
       esac
 

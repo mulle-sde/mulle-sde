@@ -228,6 +228,41 @@ EOF
 SENTINEL_ADDED_DIR
 EOF
 
+   mkdir -p "${project}/howto-add/coder/topic"
+   cat > "${project}/howto-add/BRAIN.md" <<EOF
+---
+x-brain-manifest: 1
+brain: SearchHowto
+summary: "Added howto corpus."
+toc: TOC.md
+---
+# Search Howto
+EOF
+   cat > "${project}/howto-add/TOC.md" <<EOF
+| ID | Title | What it covers |
+|---|---|---|
+| coder/topic | Added Howto | Classification test |
+EOF
+   cat > "${project}/howto-add/coder/topic/index.md" <<EOF
+---
+title: "Added Howto"
+role: coder
+topic: topic
+member: index
+summary: "A howto added with a selector."
+keywords: howto, selector
+---
+SENTINEL_HOWTO_ADD
+EOF
+
+   mkdir -p "${project}/api-add/added"
+   cat > "${project}/api-add/added/index.md" <<EOF
+<!-- Keywords: api, added -->
+# Added API
+
+SENTINEL_API_ADD
+EOF
+
    #
    # Search sources API docs from the stash and local checkouts, including
    # a crafted dep-one doc in the dependency directory.
@@ -311,9 +346,53 @@ ${output}"
       "global [<brain>]" \
       "${output}"
 
+   for command in add cat create deps doctor global index list query refresh show status update
+   do
+      output="`run_mulle_sde -s search "${command}" help 2>&1`" || true
+      expect_contains "search ${command} has its own help" \
+         "mulle-sde search ${command}" \
+         "${output}"
+   done
+
    output="`run_mulle_sde -s search add "${project}/search-add.md" "${project}/extra-docs" 2>&1`" \
       || fail "search add failed:
 ${output}"
+
+   output="`run_mulle_sde -s search add "howto:${project}/howto-add" 2>&1`" \
+      || fail "search add howto failed:
+${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_HOWTO_ADD 2>&1`" \
+      || fail "added howto search failed:
+${output}"
+   expect_contains "added howto uses howto selector" \
+      "howto:SearchHowto/coder/topic" \
+      "${output}"
+
+   output="`run_mulle_sde -s search cat "howto:SearchHowto/coder/topic" 2>&1`" \
+      || fail "search cat added howto failed:
+${output}"
+   expect_contains "search cat added howto" \
+      "SENTINEL_HOWTO_ADD" \
+      "${output}"
+
+   output="`run_mulle_sde -s search add "api:${project}/api-add" 2>&1`" \
+      || fail "search add api failed:
+${output}"
+
+   output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_API_ADD 2>&1`" \
+      || fail "added api search failed:
+${output}"
+   expect_contains "added api uses api selector" \
+      "api:added" \
+      "${output}"
+
+   output="`run_mulle_sde -s search cat "api:added" 2>&1`" \
+      || fail "search cat added api failed:
+${output}"
+   expect_contains "search cat added api" \
+      "SENTINEL_API_ADD" \
+      "${output}"
 
    output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_ADDED_DOC 2>&1`" \
       || fail "added file search failed:
@@ -569,7 +648,46 @@ ${output}"
       "SENTINEL_API_ONE" \
       "${output}"
 
+   #
+   # `howto apropos` is a compatibility alias that redirects to search. It
+   # must still work when the backend is unavailable (via the internal
+   # keyword implementation), i.e. without recursing into itself.
+   #
+   output="`run_mulle_sde howto apropos SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "fallback howto apropos failed:
+${output}"
+   expect_contains "fallback howto apropos announces the redirect" \
+      "deprecated" \
+      "${output}"
+   expect_contains "fallback howto apropos still finds howtos" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
    export MULLE_SEARCH="${saved_search}"
+
+   #
+   # `howto apropos` and `api apropos` are compatibility aliases that redirect
+   # to `mulle-sde search` and say so.
+   #
+   output="`run_mulle_sde howto apropos SENTINEL_DEP_BRAIN 2>&1`" \
+      || fail "howto apropos failed:
+${output}"
+   expect_contains "howto apropos announces the redirect" \
+      "deprecated" \
+      "${output}"
+   expect_contains "howto apropos uses search" \
+      "dep-one/coder/dependency" \
+      "${output}"
+
+   output="`run_mulle_sde api apropos SENTINEL_API_STASH_ONE 2>&1`" \
+      || fail "api apropos failed:
+${output}"
+   expect_contains "api apropos announces the redirect" \
+      "deprecated" \
+      "${output}"
+   expect_contains "api apropos uses search" \
+      "dep-one API (stash)" \
+      "${output}"
 
    output="`run_mulle_sde -s search --no-update --no-rerank SENTINEL_GLOBAL_BRAIN 2>&1`" \
       || output=""

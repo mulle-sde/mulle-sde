@@ -304,17 +304,26 @@ mulle-sde dependency add \
 ### Dependency Doctor
 
 `mulle-sde dependency doctor` walks the complete sourcetree, including the
-sourcetrees of fetched dependencies, and reports structural problems:
+sourcetrees of the dependencies, and reports structural problems. When the
+walk finds dependencies that are not fetched yet, it fetches them and walks
+again (see `--no-fetch`), so that the diagnosis is authoritative:
 
 - **Superfluous direct dependencies**: a dependency is listed directly in the
   project, but is also inherited from another dependency. The direct entry is
   usually redundant. If the direct entry differs from the inherited one, the
   doctor reminds you that dependency order matters: a direct entry that comes
-  after its parent may not have its marks applied.
+  after its parent may not have its marks applied. An embedded or header-only
+  dependency (marked `no-actual-build` or `no-actual-link`) is exempt, because
+  declaring it directly is what embeds it.
 - **Conflicting inherited dependencies**: two parents request different
   definitions (nodetype, URL, tag, branch or fetchoptions) for the same
   dependency. This is a definite warning. If the parents agree, the shared
-  dependency is normal and is not reported.
+  dependency is normal and is not reported. A definition that is excluded on
+  this platform (`only-platform-*` / `no-platform-*`, for example the `tar`
+  `dlfcn-win32` on Linux) is not part of the diagnosis at all, and a clib URL
+  whose `@version` is already selected by the branch (`clib:user/repo@mulle`
+  with branch `mulle` vs. `clib:user/repo` with branch `mulle`) fetches the
+  same source, so neither is reported as a conflict.
 - **Duplicate direct dependencies**: the same dependency is listed more than
   once in the project sourcetree.
 - **Amalgamation ordering**: two nodes provide the same library (same
@@ -323,8 +332,18 @@ sourcetrees of fetched dependencies, and reports structural problems:
   space before the other entry is fetched. If the regular entry comes first,
   the wrong library may be fetched and linked. This is the same kind of
   duplicate-name check as the star test, just for amalgamations.
+- **Unfetched dependencies**: a dependency could not be fetched, so its
+  subtree could not be walked. The doctor says so and does not claim a clean
+  bill of health, because the diagnosis would be incomplete. A dependency that
+  is excluded on this platform (for example `dlfcn-win32`, which carries
+  `only-platform-mingw,only-platform-windows`, on Linux) is never fetched, so
+  it is not reported as unfetched and does not trigger a fetch.
 
-The doctor is read-only. It never changes the sourcetree.
+A project without dependencies (or without a sourcetree at all) has nothing
+to fetch and is diagnosed as-is.
+
+The doctor is read-only with respect to the sourcetree. It never changes the
+sourcetree itself, only the fetched dependency stash.
 
 ```bash
 # Human readable report
@@ -332,6 +351,9 @@ mulle-sde dependency doctor
 
 # Fail in CI when an issue is found
 mulle-sde dependency doctor --strict
+
+# Do not fetch missing dependencies (may be incomplete)
+mulle-sde dependency doctor --no-fetch
 
 # Keep the report short
 mulle-sde dependency doctor --no-tips --no-uuid
@@ -343,6 +365,8 @@ mulle-sde dependency doctor -- --configuration Release
 Options:
 
 - `--strict`: exit with a non-zero status if any issue is found
+- `--no-fetch`: do not fetch missing dependencies (the diagnosis may then be
+  incomplete)
 - `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
   only when issues were found)
 - `--no-uuid`: do not print UUIDs in the report

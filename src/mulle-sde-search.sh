@@ -143,6 +143,336 @@ EOF
    exit 1
 }
 
+sde::search::query_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} [options] <term> ...
+   ${usage_name} query [options] <term> ...
+
+   Update project and dependency documents, then search the database. Missing
+   vectors are embedded automatically; if embedding fails, the query falls back
+   to textual search.
+
+Terms:
+   howto:memory        search howtos
+   api:memory          search API docs
+   docs:mmap           search project docs
+   +term               require term
+   -term               exclude term
+   "exact phrase"      phrase search
+
+Options:
+   --all               : search every source, ignoring project/dependency scope
+   --api               : restrict to API docs
+   --db <path>         : database path
+   --docs              : restrict to project docs
+   --explain           : show score, chunks, and term hits
+   --howto             : restrict to howtos
+   --json              : machine-readable output
+   --kind <kind>       : howto, api, or docs (repeatable)
+   --limit <n>         : maximum number of documents (default: 10)
+   --model <name>      : embedding model (default: nomic-embed-text)
+   --n <n>             : textual ranking candidates for fusion (default: 50)
+   --no-rerank         : same as --textual
+   --no-update         : query without updating documents first
+   --plain             : ungrouped pipe-separated output
+   --repo <name>       : add repo to query scope (repeatable)
+   --textual           : skip vector search, use textual search only
+   --url <url>         : Ollama base URL
+   --vector-n <n>      : vector KNN candidates for fusion (default: 200)
+
+Examples:
+   ${usage_name} memory
+   ${usage_name} howto: api: memory
+   ${usage_name} --explain "leak checking"
+EOF
+   exit 1
+}
+
+
+sde::search::add_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} add [--db <path>] [howto:|api:|docs:]<path> ...
+
+   Add files or directories to the search database. Unprefixed paths are
+   indexed as docs. Prefix a path with howto: or api: to classify it. Added
+   documents are globally visible. This adds chunks only; run
+   "${usage_name} index" to create vectors. Queries also embed missing chunks
+   automatically.
+
+Prefixes:
+   api:<path>          : index as API docs; <path> is one file or a directory
+   docs:<path>         : index as regular docs (default)
+   howto:<path>        : index as howto; <path> is a howto corpus directory
+                         with role/topic/index.md files, or one markdown file
+
+Options:
+   --db <path>         : database path
+
+Examples:
+   ${usage_name} add ./notes.md
+   ${usage_name} add docs:./asset/dox
+   ${usage_name} add api:/path/to/api
+   ${usage_name} add howto:/path/to/howto
+EOF
+   exit 1
+}
+
+
+sde::search::create_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} create [options]
+
+   Create an empty search database. Without --force, an existing database is
+   left untouched. Adding documents creates the schema on demand.
+
+Options:
+   --db <path>         : database path
+   --force             : replace an existing database
+
+Examples:
+   ${usage_name} create
+   ${usage_name} create --db /tmp/search.db --force
+EOF
+   exit 1
+}
+
+
+sde::search::update_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} update [options]
+   ${usage_name} refresh [options]
+
+   Refresh project and dependency documents in the search database.
+
+Options:
+   --db <path>         : database path
+   --deps              : include dependency documents (default)
+   --global            : also add global howto brains
+   --no-deps           : skip dependency documents
+   --no-project        : skip the current project
+   --project           : include the current project (default)
+
+Examples:
+   ${usage_name} update
+   ${usage_name} update --no-project
+   ${usage_name} update --deps --global
+EOF
+   exit 1
+}
+
+
+sde::search::index_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} index [options]
+
+   Add vectors for chunks that do not have any. This does not add documents;
+   use "${usage_name} update" or "${usage_name} add" for that.
+
+Options:
+   --db <path>         : database path
+   --model <name>      : embedding model (default: nomic-embed-text)
+   --url <url>         : Ollama base URL
+EOF
+   exit 1
+}
+
+
+sde::search::list_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} list [options]
+
+   List searchable document selectors, one per line.
+
+Options:
+   --db <path>         : database path
+   --kind <kind>       : howto, api, or docs (repeatable)
+
+Examples:
+   ${usage_name} list
+   ${usage_name} list --kind howto
+EOF
+   exit 1
+}
+
+
+sde::search::show_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} show [--db <path>] <selector> ...
+   ${usage_name} cat [--db <path>] <selector> ...
+
+   Print the document selected by a search result.
+
+Selectors:
+   howto:<id>                 e.g. howto:MulleAudio/debugger/mulle-audio
+   api:<id>                   e.g. api:mulle-core
+   docs:<source>:<path>       e.g. docs:mulle-core:asset/dox/intro.md
+   source:<source>:<path>     e.g. source:mulle-core:src/foo.c
+
+Options:
+   --db <path>         : database path
+
+Examples:
+   ${usage_name} show howto:MulleAudio/debugger/mulle-audio
+   ${usage_name} cat api:mulle-allocator
+EOF
+   exit 1
+}
+
+
+sde::search::status_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} status [options]
+
+   Show database, chunk, and vector state.
+
+Options:
+   --db <path>         : database path
+   --model <name>      : embedding model (default: nomic-embed-text)
+   --url <url>         : Ollama base URL
+EOF
+   exit 1
+}
+
+
+sde::search::doctor_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} doctor [options]
+
+   Diagnose the search database, vector index, and embedding setup.
+
+Options:
+   --db <path>         : database path
+   --model <name>      : embedding model (default: nomic-embed-text)
+   --url <url>         : Ollama base URL
+EOF
+   exit 1
+}
+
+
+sde::search::deps_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} deps [--db <path>] [<repo> ...]
+
+   Refresh dependency howtos and API docs in the search database. Without
+   repository names, all dependencies are refreshed.
+
+Options:
+   --db <path>         : database path
+
+Examples:
+   ${usage_name} deps
+   ${usage_name} deps mulle-core
+EOF
+   exit 1
+}
+
+
+sde::search::global_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+   local usage_name
+
+   usage_name="${MULLE_USAGE_NAME:-mulle-sde} search"
+
+   cat <<EOF >&2
+Usage:
+   ${usage_name} global [--db <path>] [<brain> ...]
+
+   Add explicit global howto brains to the search database. Without brain
+   names, all explicit global brains are added.
+
+Options:
+   --db <path>         : database path
+
+Examples:
+   ${usage_name} global
+   ${usage_name} global de-re-debugging
+EOF
+   exit 1
+}
+
+
 #
 # Locate the mulle-search primitive. It is a separate executable, like
 # mulle-howto and mulle-inspect.
@@ -672,17 +1002,17 @@ sde::search::list_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::list_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::list_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          --kind)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::list_usage "Missing argument to \"$1\""
             list_args+=( "$1" )
             shift
             list_args+=( "$1" )
@@ -694,18 +1024,18 @@ sde::search::list_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::list_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::list_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::list_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -756,17 +1086,17 @@ sde::search::doctor_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::doctor_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::doctor_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          --model|--url)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::doctor_usage "Missing argument to \"$1\""
             doctor_args+=( "$1" )
             shift
             doctor_args+=( "$1" )
@@ -778,18 +1108,18 @@ sde::search::doctor_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::doctor_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::doctor_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::doctor_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -817,17 +1147,17 @@ sde::search::status_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::status_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::status_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          --model|--url)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::status_usage "Missing argument to \"$1\""
             status_args+=( "$1" )
             shift
             status_args+=( "$1" )
@@ -839,18 +1169,18 @@ sde::search::status_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::status_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::status_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::status_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -1251,11 +1581,11 @@ sde::search::create_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::create_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::create_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
@@ -1270,18 +1600,18 @@ sde::search::create_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::create_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::create_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::create_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -1312,22 +1642,31 @@ sde::search::add_main()
 {
    log_entry "sde::search::add_main" "$@"
 
+   local arg
    local dbpath
+   local kind
+   local path
    local search
+   local -a api_paths
+   local -a dox_paths
+   local -a howto_paths
    local -a paths
 
    dbpath="${MULLE_SDE_SEARCH_DB:-}"
+   api_paths=()
+   dox_paths=()
+   howto_paths=()
    paths=()
 
    while [ $# -ne 0 ]
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::add_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::add_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
@@ -1343,7 +1682,7 @@ sde::search::add_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::add_usage "Unknown option \"$1\""
          ;;
 
          *)
@@ -1354,7 +1693,46 @@ sde::search::add_main()
       shift
    done
 
-   [ "${#paths[@]}" -ne 0 ] || sde::search::usage "Missing file or directory for add"
+   [ "${#paths[@]}" -ne 0 ] || sde::search::add_usage "Missing file or directory for add"
+
+   for arg in "${paths[@]}"
+   do
+      kind='dox'
+      path="${arg}"
+
+      case "${arg}" in
+         howto:*)
+            kind='howto'
+            path="${arg#howto:}"
+         ;;
+
+         api:*)
+            kind='api'
+            path="${arg#api:}"
+         ;;
+
+         docs:*|dox:*)
+            kind='dox'
+            path="${arg#*:}"
+         ;;
+      esac
+
+      [ -n "${path}" ] || sde::search::add_usage "Missing path after prefix in \"${arg}\""
+
+      case "${kind}" in
+         api)
+            api_paths+=( "${path}" )
+         ;;
+
+         howto)
+            howto_paths+=( "${path}" )
+         ;;
+
+         *)
+            dox_paths+=( "${path}" )
+         ;;
+      esac
+   done
 
    if ! sde::search::r_search_backend
    then
@@ -1362,13 +1740,38 @@ sde::search::add_main()
    fi
    search="${RVAL}"
 
-   if ! sde::search::run_add "${search}" "${dbpath}" \
-         --kind dox \
-         --global \
-         --all \
-         "${paths[@]}"
+   if [ "${#dox_paths[@]}" -ne 0 ]
    then
-      return 1
+      if ! sde::search::run_add "${search}" "${dbpath}" \
+            --kind dox \
+            --global \
+            --all \
+            "${dox_paths[@]}"
+      then
+         return 1
+      fi
+   fi
+
+   if [ "${#api_paths[@]}" -ne 0 ]
+   then
+      if ! sde::search::run_add "${search}" "${dbpath}" \
+            --kind api \
+            --global \
+            "${api_paths[@]}"
+      then
+         return 1
+      fi
+   fi
+
+   if [ "${#howto_paths[@]}" -ne 0 ]
+   then
+      if ! sde::search::run_add "${search}" "${dbpath}" \
+            --kind howto \
+            --global \
+            "${howto_paths[@]}"
+      then
+         return 1
+      fi
    fi
 
    sde::search::warn_incomplete_vectors "${dbpath}"
@@ -1390,17 +1793,17 @@ sde::search::index_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::index_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::index_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          --model|--url)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::index_usage "Missing argument to \"$1\""
             index_args+=( "$1" )
             shift
             index_args+=( "$1" )
@@ -1412,18 +1815,18 @@ sde::search::index_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::index_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::index_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::index_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -1451,11 +1854,11 @@ sde::search::update_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::update_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::update_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
@@ -1486,18 +1889,18 @@ sde::search::update_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::update_usage "Unknown option \"$1\""
          ;;
 
          *)
-            sde::search::usage "Unexpected argument \"$1\""
+            sde::search::update_usage "Unexpected argument \"$1\""
          ;;
       esac
 
       shift
    done
 
-   [ "$#" -ne 0 ] && sde::search::usage "Unexpected argument \"$1\""
+   [ "$#" -ne 0 ] && sde::search::update_usage "Unexpected argument \"$1\""
 
    if ! sde::search::r_search_backend
    then
@@ -1531,11 +1934,11 @@ sde::search::global_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::global_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::global_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
@@ -1546,7 +1949,7 @@ sde::search::global_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::global_usage "Unknown option \"$1\""
          ;;
 
          *)
@@ -1585,11 +1988,11 @@ sde::search::deps_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::deps_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::deps_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
@@ -1606,7 +2009,7 @@ sde::search::deps_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::deps_usage "Unknown option \"$1\""
          ;;
 
          *)
@@ -1711,7 +2114,7 @@ sde::search::fallback_query()
 
    if [ "${want_howto}" = 'YES' ]
    then
-      sde::howto::apropos "${query}" || true
+      sde::howto::_apropos "${query}" || true
    fi
 
    if [ "${want_docs}" = 'YES' ]
@@ -1760,24 +2163,24 @@ sde::search::query_main()
    do
       case "$1" in
          -h*|--help|help)
-            sde::search::usage
+            sde::search::query_usage
          ;;
 
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::query_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          --limit|--n|--vector-n)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::query_usage "Missing argument to \"$1\""
             query_args+=( "$1" )
             shift
             query_args+=( "$1" )
          ;;
 
          --model|--url)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::query_usage "Missing argument to \"$1\""
             query_args+=( "$1" )
             embed_args+=( "$1" )
             shift
@@ -1795,7 +2198,7 @@ sde::search::query_main()
          ;;
 
          --kind)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::query_usage "Missing argument to \"$1\""
             shift
             query_args+=( --kind "$1" )
             r_add_line "${kinds}" "$1"
@@ -1809,7 +2212,7 @@ sde::search::query_main()
          ;;
 
          --repo)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::query_usage "Missing argument to \"$1\""
             shift
             r_add_line "${extra_repos}" "$1"
             extra_repos="${RVAL}"
@@ -1829,7 +2232,7 @@ sde::search::query_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::query_usage "Unknown option \"$1\""
          ;;
 
          *)
@@ -1864,7 +2267,7 @@ sde::search::query_main()
 
    if [ "${#words}" -eq 0 ]
    then
-      sde::search::usage "Missing query"
+      sde::search::query_usage "Missing query"
    fi
 
    query="${words[*]}"
@@ -1974,13 +2377,13 @@ sde::search::show_main()
    do
       case "$1" in
          --db)
-            [ "$#" -eq 1 ] && sde::search::usage "Missing argument to \"$1\""
+            [ "$#" -eq 1 ] && sde::search::show_usage "Missing argument to \"$1\""
             shift
             dbpath="$1"
          ;;
 
          -h*|--help|help)
-            sde::search::usage
+            sde::search::show_usage
          ;;
 
          --)
@@ -1989,7 +2392,7 @@ sde::search::show_main()
          ;;
 
          -*)
-            sde::search::usage "Unknown option \"$1\""
+            sde::search::show_usage "Unknown option \"$1\""
          ;;
 
          *)
@@ -2000,7 +2403,7 @@ sde::search::show_main()
       shift
    done
 
-   [ "$#" -ne 0 ] || sde::search::usage "Missing selector"
+   [ "$#" -ne 0 ] || sde::search::show_usage "Missing selector"
 
    for selector in "$@"
    do
@@ -2009,11 +2412,30 @@ sde::search::show_main()
 
       if [ "${kind}" = "${selector}" ]
       then
-         sde::search::usage "Selector \"${selector}\" needs a kind prefix"
+         sde::search::show_usage "Selector \"${selector}\" needs a kind prefix"
       fi
 
       case "${kind}" in
          howto)
+            #
+            # A standalone howto added to the search index carries its own
+            # body. Subscribe brain stubs do not; those still delegate to the
+            # howto store, which fetches the real note.
+            #
+            if sde::search::r_mulle_search
+            then
+               search="${RVAL}"
+
+               if path="$(sde::search::run_locate "${search}" "${dbpath}" "${selector}" 2>/dev/null)" \
+                  && [ -f "${path}" ] \
+                  && ! grep -q '^brain_url:' "${path}" 2>/dev/null
+               then
+                  log_verbose "Showing \"${path}\" for \"${selector}\""
+                  cat "${path}"
+                  continue
+               fi
+            fi
+
             sde::howto::main show "${ref}"
          ;;
 
@@ -2035,7 +2457,7 @@ sde::search::show_main()
          ;;
 
          *)
-            sde::search::usage "Unknown selector kind \"${kind}\""
+            sde::search::show_usage "Unknown selector kind \"${kind}\""
          ;;
       esac
    done
@@ -2110,11 +2532,11 @@ sde::search::main()
          shift
          case "${1:-}" in
             'global')
-               sde::search::usage "\"add global\" was removed. Use \"mulle-sde search global\"."
+               sde::search::global_usage "\"add global\" was removed. Use \"mulle-sde search global\"."
             ;;
 
             'deps'|'dependencies')
-               sde::search::usage "\"add deps\" was removed. Use \"mulle-sde search deps\"."
+               sde::search::deps_usage "\"add deps\" was removed. Use \"mulle-sde search deps\"."
             ;;
          esac
          sde::search::add_main "$@"

@@ -97,7 +97,7 @@ function sde::print_commands()
    add            : create a source file from templates
    api            : show API documentation from dependencies
    check          : syntax-check project sources (fast, no link)
-   recheck        : clean tidy, then syntax-check project sources
+   recheck        : clean tidy, recraft dependencies, then syntax-check
    clean          : clean various parts of the project
    craft          : craft the project using mulle-craft
    craftinfo      : show build flags of dependencies
@@ -1564,7 +1564,7 @@ code - search and navigate dependency source code (help: yes)
 bash-completion - deprecated, bash completion no longer supported (help: no)
 callback - manage reflection callbacks (help: yes)
 check - syntax-check project sources (fast, no link) (help: yes)
-recheck - clean tidy, then syntax-check project sources (help: yes)
+recheck - clean tidy, recraft dependencies, then syntax-check (help: yes)
 clean - clean various parts of the project (help: yes)
 commands - list of all available commands (some undocumented) (help: no)
 common-unames - list supported platform names (help: yes)

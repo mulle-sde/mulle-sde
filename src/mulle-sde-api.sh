@@ -115,6 +115,22 @@ sde::api::main()
       esac
    fi
 
+   #
+   # `apropos` is kept as a compatibility alias. It no longer does its own
+   # keyword scan, but redirects to `mulle-sde search`, which is backed by
+   # the search index and finds more than a keyword scan did.
+   #
+   if [ "${cmd}" = 'apropos' ]
+   then
+      include "sde::search"
+      include "sde::howto"
+
+      log_info "\`apropos\` is deprecated, using \`mulle-sde search --api\` instead"
+
+      sde::search::query_main --api "$@"
+      return $?
+   fi
+
    local rc
 
    sde::inspect::run api "${cmd}" ${list_options} "$@"

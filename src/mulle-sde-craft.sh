@@ -401,7 +401,7 @@ sde::craft::perform_clean_if_needed()
 
    include "sde::clean"
 
-   cleandomain="${cleandomain:-${MULLE_SDE_CLEAN_DEFAULT}}"
+   cleandomain="${cleandomain:-${MULLE_SDE_CLEAN_DEFAULT:-default}}"
 
    log_info "Clean ${C_RESET_BOLD}${cleandomain}"
    sde::clean::main --no-test ${cleandomain}
@@ -789,11 +789,11 @@ Usage:
    By default the native platform is checked, if it is an enabled platform.
    Use --platform to check a cross platform instead.
 
-   Use \`${MULLE_USAGE_NAME} recheck\` to clean tidy before checking.
+   Use \`${MULLE_USAGE_NAME} recheck\` to clean tidy, recraft dependencies, then check.
 
 Options:
    -h                      : show this usage
-   -c|--clean              : clean project before checking
+   -c|--clean              : clean default domains before checking
    -a|-C|--all|--clean-all : clean all before checking
    -g|--clean-gravetidy    : clean gravetidy before checking
    --tidy                  : clean tidy before checking
@@ -878,15 +878,22 @@ sde::craft::check()
    local dependency_dir
 
    dependency_dir="${DEPENDENCY_DIR:-${MULLE_CRAFT_DEPENDENCY_DIR}}"
-   if [ ! -z "${dependency_dir}" -a ! -d "${dependency_dir}" ]
-   then
-      log_info "Dependencies not yet crafted, building them first"
-      sde::craft::main craftorder || return 1
-   fi
 
    if [ "${OPTION_CLEAN}" != 'NO' ]
    then
       sde::craft::perform_clean_if_needed 0 "${OPTION_CLEAN}"
+   fi
+
+   if [ "${OPTION_CLEAN}" != 'NO' ] ||
+      [ ! -z "${dependency_dir}" -a ! -d "${dependency_dir}" ]
+   then
+      log_info "Craft dependencies"
+      if [ ! -z "${OPTION_PLATFORM}" ]
+      then
+         sde::craft::main --no-clean --platform "${OPTION_PLATFORM}" craftorder || return 1
+      else
+         sde::craft::main --no-clean craftorder || return 1
+      fi
    fi
 
    local platform
