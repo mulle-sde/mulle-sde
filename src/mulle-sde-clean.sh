@@ -207,7 +207,8 @@ Options:
    --no-graveyard   : do not create backups in graveyard
    --no-test        : do not check, if a dependecy exists
    --platform <p>   : platform to clean for
-   --configuration <c> : configuration to clean for
+   --configuration <c> : configuration to clean for (default: all
+                    configurations that are actually built)
    --sdk <s>        : sdk to clean for
 
 Environment:

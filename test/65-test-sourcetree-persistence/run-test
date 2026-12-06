@@ -1,0 +1,140 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_line()
+{
+   local pattern="$1"
+   local text="$2"
+
+   if ! printf "%s\n" "${text}" | grep -q "${pattern}"
+   then
+      fail "Expected pattern \"${pattern}\" not found in output:
+${text}"
+   fi
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   MULLE_SDE_EXTENSION_PATH="${PWD}"
+   export MULLE_SDE_EXTENSION_PATH
+
+   local directory
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   #
+   # Simulate what mulle-test passes to "mulle-sde init"
+   #
+   TEST_PROJECT_NAME="TestProject"
+   TEST_PROJECT_URL="https://github.com/example/TestProject/archive/latest.tar.gz"
+   TEST_PROJECT_NODETYPE="tar"
+   TEST_PROJECT_TAG="latest"
+   export TEST_PROJECT_NAME TEST_PROJECT_URL TEST_PROJECT_NODETYPE TEST_PROJECT_TAG
+
+   run_mulle_sde init -d "${directory}" \
+                      --no-post-init \
+                      --style mulle/wild \
+                      --github-user test \
+                      --test-project-name "${TEST_PROJECT_NAME}" \
+                      -e test-vendor/extra \
+                      none || fail "init failed"
+
+   local envfile
+   local configfile
+   local contents
+
+   envfile="${directory}/.mulle/etc/env/environment-project.sh"
+   configfile="${directory}/.mulle/share/sourcetree/config"
+
+   [ -f "${envfile}" ] || fail "\"${envfile}\" is missing"
+   [ -f "${configfile}" ] || fail "\"${configfile}\" is missing"
+
+   contents="`cat "${envfile}"`"
+   expect_line "TEST_PROJECT_URL=\"${TEST_PROJECT_URL}\"" "${contents}"
+   expect_line "TEST_PROJECT_NODETYPE=\"${TEST_PROJECT_NODETYPE}\"" "${contents}"
+   expect_line "TEST_PROJECT_TAG=\"${TEST_PROJECT_TAG}\"" "${contents}"
+
+   contents="`cat "${configfile}"`"
+   expect_line "${TEST_PROJECT_URL}" "${contents}"
+   if printf "%s\n" "${contents}" | grep -q '<|'
+   then
+      fail "unexpanded template token in \"${configfile}\":
+${contents}"
+   fi
+
+   log_verbose "----- #1 PASSED -----"
+
+   #
+   # Simulate a test project created before the values were persisted. An
+   # upgrade must keep the previous config instead of writing <|...|> tokens.
+   #
+   cp "${configfile}" "${directory}/config.saved" || fail "cp failed"
+   sed -e '/TEST_PROJECT_URL/d' \
+       -e '/TEST_PROJECT_NODETYPE/d' \
+       -e '/TEST_PROJECT_TAG/d' "${envfile}" > "${envfile}.new" || fail "sed failed"
+   mv "${envfile}.new" "${envfile}" || fail "mv failed"
+
+   (
+      unset TEST_PROJECT_URL TEST_PROJECT_NODETYPE TEST_PROJECT_TAG
+      cd "${directory}" || exit 1
+      run_mulle_sde upgrade || exit 1
+   ) || fail "upgrade failed"
+
+   if ! cmp -s "${directory}/config.saved" "${configfile}"
+   then
+      fail "upgrade changed the sourcetree config:
+`diff "${directory}/config.saved" "${configfile}"`"
+   fi
+
+   contents="`cat "${configfile}"`"
+   if printf "%s\n" "${contents}" | grep -q '<|'
+   then
+      fail "unexpanded template token after upgrade:
+${contents}"
+   fi
+
+   log_verbose "----- #2 PASSED -----"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"

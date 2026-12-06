@@ -822,9 +822,67 @@ sde::init::add_to_sourcetree()
    fi
 
    local oldfile
+   local oldetcfile
    local previous_contents
 
    oldfile="${PWD}/.mulle.old/share/sourcetree/${configname}"
+   oldetcfile="${PWD}/.mulle.old/etc/sourcetree/${configname}"
+
+   #
+   # Some templates use variables that are only computed during init (e.g.
+   # TEST_PROJECT_URL for a test project). If such a variable is not set
+   # anymore during upgrade, the literal <|KEY|> token used to end up in the
+   # sourcetree config, which makes the project unable to fetch its
+   # dependencies. Keep the previous config instead.
+   #
+   local unresolved
+
+   unresolved="`printf '%s\n' "${lines}" \
+                  | grep -o '<|[A-Za-z_][A-Za-z_0-9]*|>' \
+                  | LC_ALL=C sort -u \
+                  | tr '\n' ' '`"
+   if [ ! -z "${unresolved}" ]
+   then
+      local prevfile
+
+      if [ -e "${oldetcfile}" ]
+      then
+         prevfile="${oldetcfile}"
+      elif [ -e "${oldfile}" ]
+      then
+         prevfile="${oldfile}"
+      fi
+
+      if [ -z "${prevfile}" ]
+      then
+         fail "Template \"${filename}\" contains unresolved variables: ${unresolved}
+${C_INFO}Set these variables in the environment and try again"
+      fi
+
+      if grep -q '<|' "${prevfile}"
+      then
+         fail "Template \"${filename}\" contains unresolved variables: ${unresolved}
+${C_INFO}The previous sourcetree \"${prevfile}\" is broken as well. Set the variables in the environment and try again"
+      fi
+
+      #
+      # A plain upgrade deletes .mulle/share, but .mulle.old still has the
+      # previous config. Restore it, so the project keeps fetching.
+      #
+      local restorefile
+
+      restorefile="${PWD}/.mulle/share/sourcetree/${configname}"
+      if [ ! -s "${restorefile}" ]
+      then
+         mkdir_if_missing "${restorefile%/*}"
+         exekutor cp -p "${prevfile}" "${restorefile}" || exit 1
+      fi
+
+      log_warning "Keeping previous sourcetree, as \"${filename}\" contains unresolved template variables: ${unresolved}"
+      log_warning "Set these variables in the environment and upgrade again"
+      return 0
+   fi
+
    if [ -e "${oldfile}" ]
    then
       log_fluff "Found previous share sourcetree \"${oldfile}\" file, trying to preserve UUIDs"

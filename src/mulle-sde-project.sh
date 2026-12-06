@@ -539,7 +539,37 @@ sde::project::save_name_variables()
    sde::project::env_set_var PROJECT_NAME        "${PROJECT_NAME}"  "$@"
    if [ ! -z "${TEST_PROJECT_NAME}" ]
    then
-     sde::project::env_set_var TEST_PROJECT_NAME   "${TEST_PROJECT_NAME}"  "$@"
+      sde::project::env_set_var TEST_PROJECT_NAME   "${TEST_PROJECT_NAME}"  "$@"
+
+      #
+      # These are computed once by mulle-test during init and are used to
+      # expand the test project's sourcetree template. Persist them, so a
+      # later "mulle-sde upgrade" doesn't expand the template with them
+      # unset and write literal <|TEST_PROJECT_URL|> tokens into the config.
+      #
+      #
+      # mulle-env writes values double quoted, so a ${MULLE_TAG} in the URL
+      # would be expanded when the environment is sourced. Leave such a URL
+      # out, the previous sourcetree config then stays in place on upgrade.
+      #
+      case "${TEST_PROJECT_URL}" in
+         *'$'*)
+            log_fluff "Not persisting TEST_PROJECT_URL with shell variable expansion: ${TEST_PROJECT_URL}"
+         ;;
+
+         *)
+            if [ ! -z "${TEST_PROJECT_URL}" ]
+            then
+               sde::project::env_set_var TEST_PROJECT_URL "${TEST_PROJECT_URL}" "$@"
+            fi
+         ;;
+      esac
+      if [ ! -z "${TEST_PROJECT_NODETYPE}" ]
+      then
+         sde::project::env_set_var TEST_PROJECT_NODETYPE "${TEST_PROJECT_NODETYPE}" "$@"
+      fi
+      # an empty tag is meaningful, a git dependency has no tag
+      sde::project::env_set_var TEST_PROJECT_TAG      "${TEST_PROJECT_TAG}"      "$@"
    fi
 #  sde::project::env_set_var PROJECT_IDENTIFIER  "${PROJECT_IDENTIFIER}" "$@"
 }
