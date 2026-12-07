@@ -523,6 +523,24 @@ sde::test::r_init()
       ;;
    esac
 
+   #
+   # Where the test project fetches the project under test from. The test
+   # project config is committed and should also work on CI, so prefer the
+   # public GitHub remote. This is a sourcetree/fetch concern and does not
+   # belong into mulle-test, which just consumes TEST_PROJECT_URL.
+   #
+   if [ -z "${TEST_PROJECT_URL}" ]
+   then
+      include "sde::project"
+
+      sde::project::r_preferred_remote "${PWD}"
+      if [ ! -z "${RVAL}" ]
+      then
+         TEST_PROJECT_URL="${RVAL}"
+         export TEST_PROJECT_URL
+      fi
+   fi
+
    RVAL=
    if ! exekutor "mulle-test" \
                      ${MULLE_TECHNICAL_FLAGS} \

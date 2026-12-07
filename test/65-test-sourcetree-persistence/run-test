@@ -58,12 +58,18 @@ main()
    TEST_PROJECT_TAG="latest"
    export TEST_PROJECT_NAME TEST_PROJECT_URL TEST_PROJECT_NODETYPE TEST_PROJECT_TAG
 
+   #
+   # A second extension contributes a node of its own. On a later upgrade it
+   # is processed again, after the first template restored the previous
+   # configuration, so its node is then already present.
+   #
    run_mulle_sde init -d "${directory}" \
                       --no-post-init \
                       --style mulle/wild \
                       --github-user test \
                       --test-project-name "${TEST_PROJECT_NAME}" \
                       -e test-vendor/extra \
+                      -e test-vendor/extra2 \
                       none || fail "init failed"
 
    local envfile
@@ -83,6 +89,7 @@ main()
 
    contents="`cat "${configfile}"`"
    expect_line "${TEST_PROJECT_URL}" "${contents}"
+   expect_line "StartupNode" "${contents}"
    if printf "%s\n" "${contents}" | grep -q '<|'
    then
       fail "unexpanded template token in \"${configfile}\":
@@ -95,7 +102,6 @@ ${contents}"
    # Simulate a test project created before the values were persisted. An
    # upgrade must keep the previous config instead of writing <|...|> tokens.
    #
-   cp "${configfile}" "${directory}/config.saved" || fail "cp failed"
    sed -e '/TEST_PROJECT_URL/d' \
        -e '/TEST_PROJECT_NODETYPE/d' \
        -e '/TEST_PROJECT_TAG/d' "${envfile}" > "${envfile}.new" || fail "sed failed"
@@ -107,10 +113,11 @@ ${contents}"
       run_mulle_sde upgrade || exit 1
    ) || fail "upgrade failed"
 
-   if ! cmp -s "${directory}/config.saved" "${configfile}"
+   contents="`cat "${envfile}"`"
+   if ! printf "%s\n" "${contents}" | grep -q '^export TEST_PROJECT_URL="..*"$'
    then
-      fail "upgrade changed the sourcetree config:
-`diff "${directory}/config.saved" "${configfile}"`"
+      fail "TEST_PROJECT_URL was not reconstructed in \"${envfile}\":
+${contents}"
    fi
 
    contents="`cat "${configfile}"`"
@@ -121,6 +128,60 @@ ${contents}"
    fi
 
    log_verbose "----- #2 PASSED -----"
+
+   #
+   # A test project that predates the persistence *and* whose previous
+   # sourcetree is broken as well. The values are reconstructed from the
+   # project under test (the git checkout above the test directory).
+   #
+   local maindir
+   local derived_testdir
+   local derived_url
+
+   maindir="${directory}/main-project"
+   derived_testdir="${maindir}/test"
+   derived_url="https://github.com/example/TestProject/archive/latest.tar.gz"
+
+   mkdir_if_missing "${derived_testdir}" || fail "mkdir failed"
+   (
+      cd "${maindir}" || exit 1
+      rexekutor git init --initial-branch=master > /dev/null 2>&1
+      rexekutor git remote add origin "https://github.com/example/TestProject.git"
+   ) || fail "git setup failed"
+
+   run_mulle_sde init -d "${derived_testdir}" \
+                      --no-post-init \
+                      --style mulle/wild \
+                      --github-user test \
+                      --test-project-name "${TEST_PROJECT_NAME}" \
+                      -e test-vendor/extra \
+                      none || fail "init (derivation) failed"
+
+   envfile="${derived_testdir}/.mulle/etc/env/environment-project.sh"
+   sed -e '/TEST_PROJECT_URL/d' \
+       -e '/TEST_PROJECT_NODETYPE/d' \
+       -e '/TEST_PROJECT_TAG/d' "${envfile}" > "${envfile}.new" || fail "sed failed"
+   mv "${envfile}.new" "${envfile}" || fail "mv failed"
+
+   (
+      unset TEST_PROJECT_URL TEST_PROJECT_NODETYPE TEST_PROJECT_TAG
+      cd "${derived_testdir}" || exit 1
+      run_mulle_sde upgrade || exit 1
+   ) || fail "upgrade (derivation) failed"
+
+   contents="`cat "${envfile}"`"
+   expect_line "TEST_PROJECT_URL=\"${derived_url}\"" "${contents}"
+
+   configfile="${derived_testdir}/.mulle/share/sourcetree/config"
+   contents="`cat "${configfile}"`"
+   expect_line "${derived_url}" "${contents}"
+   if printf "%s\n" "${contents}" | grep -q '<|'
+   then
+      fail "unexpanded template token after derived upgrade:
+${contents}"
+   fi
+
+   log_verbose "----- #3 PASSED -----"
 
    log_info "----- ALL PASSED -----"
 

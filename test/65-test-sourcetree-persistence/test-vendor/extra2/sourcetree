@@ -1,0 +1,1 @@
+--nodetype 'tar' --marks 'no-singlephase' --tag 'latest' --url 'https://github.com/example/StartupNode/archive/latest.tar.gz' 'StartupNode'

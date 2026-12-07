@@ -478,6 +478,284 @@ sde::project::export_test_environment()
           TEST_PROJECT_PREFIXLESS_DOWNCASE_IDENTIFIER
 }
 
+
+#
+# RVAL: the remote to record for the project under test, or empty.
+#
+# A repository can have several remotes, and more than one can be on GitHub
+# (e.g. a canonical repository plus an unrelated fork of a dependency). Pick
+# the conventional ones first:
+#
+#    1. the remote called "github"  (the public repository)
+#    2. the remote called "origin"
+#    3. the first GitHub remote
+#    4. the first remote
+#
+# This mirrors what mulle-test does as well.
+#
+sde::project::r_preferred_remote()
+{
+   local source_dir="$1"
+
+   local first
+   local github
+   local line
+   local url
+
+   RVAL=
+
+   url="`rexekutor git -C "${source_dir}" config --get remote.github.url 2> /dev/null`"
+   if [ ! -z "${url}" ]
+   then
+      RVAL="${url}"
+      return 0
+   fi
+
+   url="`rexekutor git -C "${source_dir}" config --get remote.origin.url 2> /dev/null`"
+   if [ ! -z "${url}" ]
+   then
+      RVAL="${url}"
+      return 0
+   fi
+
+   first=
+   github=
+
+   while IFS= read -r line
+   do
+      [ -z "${line}" ] && continue
+
+      url="${line#* }"
+
+      [ -z "${first}" ] && first="${url}"
+
+      case "${url}" in
+         *github.com[:/]*)
+            [ -z "${github}" ] && github="${url}"
+         ;;
+      esac
+   done <<< "`rexekutor git -C "${source_dir}" \
+                  config --get-regexp '^remote\..*\.url$' 2> /dev/null`"
+
+   if [ ! -z "${github}" ]
+   then
+      RVAL="${github}"
+      return 0
+   fi
+
+   RVAL="${first}"
+   return 0
+}
+
+
+#
+# The test project fetches the project under test. mulle-test computes
+# TEST_PROJECT_URL/NODETYPE/TAG when the test project is created and persists
+# them into the environment. Projects created before that have no values, so
+# the sourcetree template can not be expanded on upgrade and would write
+# literal <||TEST_PROJECT_URL|> tokens.
+#
+# Derive the values again from the directory above the test project (which is
+# the project under test), preferring a public GitHub remote so the committed
+# config keeps working on CI. This mirrors what mulle-test::init does.
+#
+# RVAL: "url<nl>nodetype<nl>tag" or empty when nothing could be derived
+#
+sde::project::r_derived_test_project_variables()
+{
+   log_entry "sde::project::r_derived_test_project_variables" "$@"
+
+   RVAL=
+
+   [ -z "${TEST_PROJECT_NAME}" ] && return 0
+
+   local source_dir
+   local virtual_root
+
+   # MULLE_VIRTUAL_ROOT is only set when the environment has been sourced,
+   # the upgrade runs in the test project directory itself
+   virtual_root="${MULLE_VIRTUAL_ROOT:-${PWD}}"
+   virtual_root="${virtual_root%/}"
+
+   source_dir="${virtual_root%/*}"
+   [ -z "${source_dir}" -o "${source_dir}" = "${virtual_root}" ] && return 0
+
+   source_dir="`cd "${source_dir}" 2>/dev/null && pwd -P`" || return 0
+
+   local git_root
+   local remote
+
+   remote=
+
+   #
+   # Only trust the remote when the directory above the test project is itself
+   # the root of a repository. A monorepo remote belongs to the whole
+   # repository and not to the project under test, and a nested test project
+   # (test/test) has no repository at all. In those cases fall back to the
+   # local directory, like mulle-test does.
+   #
+   git_root="`rexekutor git -C "${source_dir}" rev-parse --show-toplevel 2> /dev/null`"
+   if [ "${git_root}" = "${source_dir}" ]
+   then
+      sde::project::r_preferred_remote "${source_dir}"
+      remote="${RVAL}"
+   fi
+
+   local url
+   local nodetype
+   local tag
+
+   url=
+   nodetype=
+   tag="${TEST_PROJECT_TAG}"
+
+   case "${remote}" in
+      '')
+         # no remote known, point at the local directory
+         url="${source_dir}"
+         nodetype="git"
+      ;;
+
+      *github.com[:/]*)
+         remote="${remote#*github.com}"
+         remote="${remote#[:/]}"
+         remote="${remote%/}"
+         remote="${remote%.git}"
+         remote="${remote%/}"
+
+         url="https://github.com/${remote}/archive/\${MULLE_TAG}.tar.gz"
+         nodetype="tar"
+      ;;
+
+      *)
+         url="${remote}"
+         nodetype="git"
+      ;;
+   esac
+
+   [ -z "${tag}" -a "${nodetype}" = 'tar' ] && tag="latest"
+
+   # mulle-env would expand ${MULLE_TAG} when the environment is sourced, so
+   # make it concrete here
+   if [ ! -z "${tag}" ]
+   then
+      url="${url//\$\{MULLE_TAG\}/${tag}}"
+   fi
+
+   RVAL="${url}"$'\n'"${nodetype}"$'\n'"${tag}"
+   return 0
+}
+
+
+#
+#
+# Make sure that all TEST_PROJECT_* values the sourcetree template needs are
+# known: NAME, URL, NODETYPE and TAG. A test project created before these were
+# persisted, or one whose environment lost them, would otherwise render the
+# template with literal <||TEST_PROJECT_URL|> tokens and be unable to fetch
+# anything.
+#
+# Called from the upgrade path, which runs in the test project directory. The
+# project under test is the directory above it.
+#
+sde::project::derive_test_project_variables()
+{
+   log_entry "sde::project::derive_test_project_variables" "$@"
+
+   local virtual_root
+
+   virtual_root="${MULLE_VIRTUAL_ROOT:-${PWD}}"
+   virtual_root="${virtual_root%/}"
+
+   local source_dir
+
+   source_dir="${virtual_root%/*}"
+   [ -z "${source_dir}" -o "${source_dir}" = "${virtual_root}" ] && return 0
+
+   source_dir="`cd "${source_dir}" 2>/dev/null && pwd -P`" || return 0
+
+   #
+   # The test project name. Older test projects did not persist it, or the
+   # project under test is the project above (which may itself be a test
+   # project, hence read its PROJECT_NAME).
+   #
+   if [ -z "${TEST_PROJECT_NAME}" ]
+   then
+      local name
+
+      name="`rexekutor "${MULLE_ENV:-mulle-env}" -d "${source_dir}" \
+                        environment get --output-eval PROJECT_NAME 2> /dev/null`"
+      name="${name:-`basename "${source_dir}"`}"
+
+      TEST_PROJECT_NAME="${name}"
+      export TEST_PROJECT_NAME
+
+      sde::project::env_set_var TEST_PROJECT_NAME "${TEST_PROJECT_NAME}" "--no-protect"
+
+      log_verbose "Derived TEST_PROJECT_NAME=\"${TEST_PROJECT_NAME}\""
+   fi
+
+   local url
+   local nodetype
+   local tag
+
+   url="${TEST_PROJECT_URL}"
+   nodetype="${TEST_PROJECT_NODETYPE}"
+   tag="${TEST_PROJECT_TAG}"
+
+   if [ -z "${url}" ]
+   then
+      sde::project::r_derived_test_project_variables
+      if [ -z "${RVAL}" ]
+      then
+         return 0
+      fi
+
+      {
+         IFS= read -r url
+         IFS= read -r nodetype
+         IFS= read -r tag
+      } <<< "${RVAL}"
+   fi
+
+   #
+   # Fill in what is still missing, a URL alone is not enough for the
+   # template.
+   #
+   if [ -z "${nodetype}" ]
+   then
+      case "${url}" in
+         *.tar|*.tar.gz|*.tgz|*.tar.bz2|*.tar.xz|*.zip)
+            nodetype="tar"
+         ;;
+
+         *)
+            nodetype="git"
+         ;;
+      esac
+   fi
+
+   if [ -z "${tag}" -a "${nodetype}" = 'tar' ]
+   then
+      tag="latest"
+   fi
+
+   TEST_PROJECT_URL="${url}"
+   TEST_PROJECT_NODETYPE="${nodetype}"
+   TEST_PROJECT_TAG="${tag}"
+   export TEST_PROJECT_URL TEST_PROJECT_NODETYPE TEST_PROJECT_TAG
+
+   #
+   # persist, so the next upgrade (and the sourcetree template) has them
+   #
+   sde::project::env_set_var TEST_PROJECT_URL      "${TEST_PROJECT_URL}"      "--no-protect"
+   sde::project::env_set_var TEST_PROJECT_NODETYPE "${TEST_PROJECT_NODETYPE}" "--no-protect"
+   sde::project::env_set_var TEST_PROJECT_TAG      "${TEST_PROJECT_TAG}"      "--no-protect"
+
+   log_verbose "Derived TEST_PROJECT_URL=\"${TEST_PROJECT_URL}\" (${TEST_PROJECT_NODETYPE}, ${TEST_PROJECT_TAG})"
+   return 0
+}
+
 sde::project::add_envscope_if_missing()
 {
    log_entry "sde::project::add_envscope_if_missing" "$@"

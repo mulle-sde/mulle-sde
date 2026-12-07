@@ -797,6 +797,19 @@ sde::init::add_to_sourcetree()
    local projecttype="$2"
 
 
+   #
+   # A previous template could not be expanded and the previous (good)
+   # sourcetree was restored. Adding the nodes of the remaining templates on
+   # top of it would make "add" fail on the nodes that already exist, so stop
+   # regenerating the sourcetree altogether.
+   #
+   if [ "${SDE_INIT_SOURCETREE_RESTORED}" = 'YES' ]
+   then
+      log_fluff "Sourcetree was restored from the previous configuration, skipping \"${filename}\""
+      return 0
+   fi
+
+
    local configname
 
 #   r_basename "${filename}" # wrong
@@ -867,16 +880,21 @@ ${C_INFO}The previous sourcetree \"${prevfile}\" is broken as well. Set the vari
 
       #
       # A plain upgrade deletes .mulle/share, but .mulle.old still has the
-      # previous config. Restore it, so the project keeps fetching.
+      # previous config. Restore it unconditionally, so that whatever earlier
+      # templates already wrote is discarded as well.
       #
       local restorefile
 
       restorefile="${PWD}/.mulle/share/sourcetree/${configname}"
-      if [ ! -s "${restorefile}" ]
-      then
-         mkdir_if_missing "${restorefile%/*}"
-         exekutor cp -p "${prevfile}" "${restorefile}" || exit 1
-      fi
+      mkdir_if_missing "${restorefile%/*}"
+      exekutor cp -p "${prevfile}" "${restorefile}" || exit 1
+
+      #
+      # Stop regenerating the sourcetree, otherwise the remaining templates
+      # add their nodes to the restored config and fail on the ones that are
+      # already there.
+      #
+      SDE_INIT_SOURCETREE_RESTORED='YES'
 
       log_warning "Keeping previous sourcetree, as \"${filename}\" contains unresolved template variables: ${unresolved}"
       log_warning "Set these variables in the environment and upgrade again"
@@ -3248,6 +3266,13 @@ This may hurt, but you have to init again."
    sde::project::set_name_variables "${PROJECT_NAME}"
    sde::init::add_environment_variables "${OPTION_DEFINES}"
 
+   #
+   # Older test projects have no TEST_PROJECT_URL in their environment, which
+   # would make the sourcetree template unexpandable. Reconstruct it from the
+   # project under test (the directory above the test project).
+   #
+   sde::project::derive_test_project_variables
+
    # rmdir_safer ".mulle-env"
    if ! sde::init::install_extensions "${OPTION_MARKS}" \
                                       "${OPTION_PROJECT_FILE}" \
@@ -3345,6 +3370,13 @@ This may hurt, but you have to init again."
    sde::project::assert_name "${PROJECT_NAME}"
    sde::project::set_name_variables "${PROJECT_NAME}"
    sde::init::add_environment_variables "${OPTION_DEFINES}"
+
+   #
+   # Older test projects have no TEST_PROJECT_URL in their environment, which
+   # would make the sourcetree template unexpandable. Reconstruct it from the
+   # project under test (the directory above the test project).
+   #
+   sde::project::derive_test_project_variables
 
    # rmdir_safer ".mulle-env"
    if ! sde::init::install_extensions "${OPTION_MARKS}" \
@@ -4154,6 +4186,12 @@ sde::init::include()
 sde::init::_main()
 {
    log_entry "sde::init::_main" "$@"
+
+   #
+   # set by sde::init::add_to_sourcetree when a template could not be
+   # expanded and the previous sourcetree was restored
+   #
+   SDE_INIT_SOURCETREE_RESTORED=
 
    local OPTION_ADD
    local OPTION_BACKUP='YES'
