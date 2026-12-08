@@ -421,12 +421,22 @@ and the command exits non-zero, so a batch freshen cannot silently skip a
 node. Several names are processed in turn and one failure does not stop the
 others.
 
+Without a name, every dependency in the local sourcetree is considered and
+only those whose project is in `MULLE_FETCH_SEARCH_PATH` are refreshed; the
+rest are skipped quietly, because that is the normal case for most
+dependencies. The command then summarizes how many were freshened and how
+many were skipped. This is the usual way to refresh a checkout after pulling
+a set of sibling projects.
+
 Because the fields are the ones `dependency add` would derive, the marks are
 replaced wholesale: project-specific marks such as `only-platform-*` are not
 preserved. Add them again with `mulle-sde dependency mark` if they are still
 wanted.
 
 ```bash
+# Refresh every dependency that has a local project
+mulle-sde dependency freshen
+
 # Refresh from ../MulleFoundation/MulleObjCLinuxFoundation
 mulle-sde dependency freshen MulleObjCLinuxFoundation
 ```

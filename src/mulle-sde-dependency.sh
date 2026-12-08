@@ -454,7 +454,7 @@ sde::dependency::freshen_usage()
 
     cat <<EOF >&2
 Usage:
-   ${MULLE_USAGE_NAME} dependency freshen [options] <name> ...
+   ${MULLE_USAGE_NAME} dependency freshen [options] [<name> ...]
 
    Refresh the URL, tag, branch and marks of a dependency from the project
    with the same name in MULLE_FETCH_SEARCH_PATH.
@@ -464,10 +464,13 @@ Usage:
    Use it after a project moved to a new repository owner or got a new tag
    scheme.
 
-   A dependency is only freshened if the project is found locally. If it is
-   not, the node is left untouched and the command fails.
+   Without a name, every dependency in the local sourcetree that has a
+   project in MULLE_FETCH_SEARCH_PATH is freshened; the others are skipped
+   silently. A named dependency is only freshened if its project is found
+   locally. If it is not, the node is left untouched and the command fails.
 
 Examples:
+   ${MULLE_USAGE_NAME} dependency freshen
    ${MULLE_USAGE_NAME} dependency freshen MulleObjCLinuxFoundation
 
 EOF
@@ -640,46 +643,91 @@ sde::dependency::freshen_main()
       shift
    done
 
-   [ $# -ne 0 ] || sde::dependency::freshen_usage "missing dependency name"
-
+   local all
+   local addresses
+   local count
    local name
    local address
    local rc
+   local skipped
+
+   all='NO'
+
+   #
+   # Without a name, freshen everything that has a local project. Select the
+   # same nodes as "dependency list": comments and "none" placeholders (which
+   # only carry aliases and have no URL) are left out.
+   #
+   if [ $# -eq 0 ]
+   then
+      all='YES'
+
+      if ! addresses="`rexekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+                                 ${MULLE_TECHNICAL_FLAGS} \
+                                 ${MULLE_SOURCETREE_FLAGS:-} \
+                              list --nodetype no-none,no-comment,ALL \
+                                   --output-format raw \
+                                   --output-no-header`"
+      then
+         return 1
+      fi
+
+      if [ -z "${addresses}" ]
+      then
+         printf 'The local sourcetree has no dependencies.\n'
+         return 0
+      fi
+
+      # shellcheck disable=SC2086
+      set -- ${addresses}
+   fi
 
    rc=0
+   count=0
+   skipped=0
 
    for name in "$@"
    do
-      #
-      # Only touch a node that actually exists in the local sourcetree.
-      #
-      #
-      # Use printf instead of log_warning: these are the answers of the
-      # command, so they must also appear with --silent.
-      #
-      if ! address="`rexekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
-                                 ${MULLE_TECHNICAL_FLAGS} \
-                                 ${MULLE_SOURCETREE_FLAGS:-} \
-                              get --no-fuzzy --if-present "${name}" address`"
+      if [ "${all}" = 'NO' ]
       then
-         printf 'No dependency "%s" in the local sourcetree.\n' "${name}" >&2
-         rc=1
-         continue
-      fi
+         #
+         # Only touch a node that actually exists in the local sourcetree.
+         #
+         # Use printf instead of log_warning: these are the answers of the
+         # command, so they must also appear with --silent.
+         #
+         if ! address="`rexekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+                                    ${MULLE_TECHNICAL_FLAGS} \
+                                    ${MULLE_SOURCETREE_FLAGS:-} \
+                                 get --no-fuzzy --if-present "${name}" address`"
+         then
+            printf 'No dependency "%s" in the local sourcetree.\n' "${name}" >&2
+            rc=1
+            continue
+         fi
 
-      if [ "${address}" != "${name}" ]
-      then
-         printf '"%s" resolves to the node "%s", not freshening it.\n' \
-                "${name}" "${address}" >&2
-         rc=1
-         continue
+         if [ "${address}" != "${name}" ]
+         then
+            printf '"%s" resolves to the node "%s", not freshening it.\n' \
+                   "${name}" "${address}" >&2
+            rc=1
+            continue
+         fi
       fi
 
       #
       # "if it cant be found then dont do it": no local project, no change.
+      # When freshening all, that is the normal case for most dependencies,
+      # so skip them quietly instead of failing the command.
       #
       if ! sde::dependency::r_freshen_node_fields "${name}"
       then
+         if [ "${all}" = 'YES' ]
+         then
+            skipped=$((skipped + 1))
+            continue
+         fi
+
          printf 'No project "%s" in MULLE_FETCH_SEARCH_PATH, not freshening it.\n' \
                 "${name}" >&2
          rc=1
@@ -705,8 +753,20 @@ sde::dependency::freshen_main()
          rc=1
       else
          printf 'Freshened "%s" in the local sourcetree.\n' "${name}"
+         count=$((count + 1))
       fi
    done
+
+   if [ "${all}" = 'YES' ]
+   then
+      if [ ${count} -eq 0 ]
+      then
+         printf 'No dependency has a project in MULLE_FETCH_SEARCH_PATH, nothing freshened.\n'
+      else
+         printf 'Freshened %d dependency(ies), skipped %d without a local project.\n' \
+                "${count}" "${skipped}"
+      fi
+   fi
 
    return $rc
 }

@@ -258,6 +258,83 @@ ${output}"
    expect_match 'https://github.com/MulleFoundation/FreshenTarget/archive/' "${line}" \
       "dependency freshen did not freshen the good name in a batch"
 
+   #
+   # Scenario 5: without a name, freshen everything that has a local project
+   # and skip the rest.
+   #
+   log_verbose "Scenario 5: freshen all"
+
+   mkdir_if_missing "${search_path}/SecondTarget" || exit 1
+
+   printf '%s\n' \
+      'SecondTarget;tar;no-header;44444444-4444-4444-4444-444444444444;${SECOND_TARGET_URL:-https://github.com/StaleOrg/SecondTarget/archive/${MULLE_TAG}.tar.gz};${SECOND_TARGET_BRANCH};${SECOND_TARGET_TAG:-latest};;' \
+      >> "${config}" || fail "could not add SecondTarget"
+
+   sed -i.bak 's#MulleFoundation#StaleOrg#' "${config}" || fail "could not restale the nodes"
+   rm -f "${config}.bak"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "dependency freshen without a name failed (rc=$rc):
+${output}"
+
+   expect_match 'Freshened 2 dependency(ies), skipped 2 without a local project.' "${output}" \
+      "dependency freshen did not summarize the all run"
+
+   expect_line 1 '# keep this comment' "${config}" \
+      "dependency freshen all did not keep the leading comment"
+   expect_line 2 'before;' "${config}" \
+      "dependency freshen all changed a node without a local project"
+   expect_line 3 'FreshenTarget;' "${config}" \
+      "dependency freshen all moved a node"
+   expect_line 4 'after;' "${config}" \
+      "dependency freshen all changed a node without a local project"
+   expect_line 5 'SecondTarget;' "${config}" \
+      "dependency freshen all moved a node"
+
+   expect_no_match 'StaleOrg' "`cat "${config}"`" \
+      "dependency freshen all kept a stale repository owner"
+
+   uuid="`awk -F';' '$1 == "FreshenTarget" { print $4 }' "${config}"`"
+
+   [ "${uuid}" = '22222222-2222-2222-2222-222222222222' ] \
+      || fail "dependency freshen all changed the UUID of FreshenTarget (${uuid})"
+
+   uuid="`awk -F';' '$1 == "SecondTarget" { print $4 }' "${config}"`"
+
+   [ "${uuid}" = '44444444-4444-4444-4444-444444444444' ] \
+      || fail "dependency freshen all changed the UUID of SecondTarget (${uuid})"
+
+   line="`grep '^before;' "${config}"`"
+
+   expect_match 'file:///repos/before' "${line}" \
+      "dependency freshen all touched a node without a local project"
+
+   #
+   # Scenario 6: freshening all with no local project at all is a no-op that
+   # succeeds.
+   #
+   log_verbose "Scenario 6: freshen all without any local project"
+
+   chmod -R u+w "${project}" 2>/dev/null
+   rmdir_safer "${project}"
+   rmdir_safer "${search_path}/SecondTarget"
+
+   all_config="`cat "${config}"`"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "dependency freshen without a local project failed (rc=$rc):
+${output}"
+
+   expect_match 'No dependency has a project in MULLE_FETCH_SEARCH_PATH' "${output}" \
+      "dependency freshen did not explain that nothing was freshened"
+
+   [ "${all_config}" = "`cat "${config}"`" ] \
+      || fail "dependency freshen changed the sourcetree without a local project"
+
    log_info "----- ALL PASSED -----"
    cd /
    chmod -R u+w "${directory}" 2>/dev/null
