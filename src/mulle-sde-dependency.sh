@@ -3557,12 +3557,11 @@ EOF
 
 
 #
-#   Remove the walk output and the datasource list that accompanies it.
+#   Remove the walk output.
 #
 sde::dependency::doctor_remove_walk_files()
 {
    remove_file_if_present "$1"
-   remove_file_if_present "$1.datasources"
 }
 
 
@@ -3570,6 +3569,20 @@ sde::dependency::doctor_remove_walk_files()
 #   Walk the sourcetree for the doctor and write the tab-separated node
 #   records to <tmpfile>. Extra arguments are passed through to
 #   `mulle-sourcetree walk` (from the user's `-- ...`).
+#
+#   The walk deliberately disables `mulle-sourcetree`'s nodeline dedupe: a
+#   nodeline that is listed twice (or copied from one sourcetree into another)
+#   must be seen twice to diagnose a duplicate UUID. Deduplicating here would
+#   hide exactly the duplicates the doctor is looking for. The records are
+#   deduplicated again in the analysis, so the rest of the diagnosis is
+#   unchanged.
+#
+#   Without a guard `--no-dedupe` explodes combinatorially, because the same
+#   sourcetree is re-entered along every path that leads to it. The
+#   will-descend callback therefore remembers the sourcetrees it has already
+#   entered and refuses to enter one twice. A sourcetree config that lists its
+#   own node is stopped the same way; the node itself is still visited (and
+#   therefore reported), only the descent into its own subtree is stopped.
 #
 sde::dependency::doctor_walk()
 {
@@ -3580,49 +3593,43 @@ sde::dependency::doctor_walk()
    shift
 
    local callback
-   local datasource_file
-   local did_descend_callback
    local will_descend_callback
 
    #
-   # The walk records only carry a datasource when one of its nodelines
-   # survived the nodeline dedupe. A sourcetree whose whole config is a copy
-   # of nodelines visited earlier would produce no record at all, so its
-   # duplicate UUIDs would go unnoticed. Collect every datasource the walk
-   # enters in a separate file, so the analysis can scan all of them.
+   # Field 15 is the complete nodeline and field 16 is the config file the
+   # walk actually read. Both come from mulle-sourcetree, so the doctor never
+   # parses a config file itself and automatically follows the same
+   # "etc supplants share" resolution as every other sourcetree command.
    #
-   datasource_file="${tmpfile}.datasources"
-   : > "${datasource_file}"
-   SDE_DOCTOR_DATASOURCE_FILE="${datasource_file}"
-   export SDE_DOCTOR_DATASOURCE_FILE
+   callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}" "$([ -e "${NODE_FILENAME}" ] && echo 1 || echo 0)" "${WALK_NODE}" "${SOURCETREE_CONFIG_DIR}/${SOURCETREE_CONFIG_NAME}"'
 
-   callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}" "$([ -e "${NODE_FILENAME}" ] && echo 1 || echo 0)"'
+   will_descend_callback='sde_dependency_doctor_will_descend() {
+   local datasource
 
-   did_descend_callback='sde_dependency_doctor_did_descend() { printf "%s\n" "$1" >> "${SDE_DOCTOR_DATASOURCE_FILE}"; }'
+   if [ "${_address}" = "${WALK_PARENT}" ]
+   then
+      return 1
+   fi
 
-   #
-   # Deduplicate by nodeline, so that each distinct node definition is walked
-   # once. A node that two parents inherit identically is visited once, a node
-   # that they define differently is visited twice (different nodetype, url,
-   # tag, branch or fetchoptions give a different nodeline), which is exactly
-   # what the conflict analysis needs. Walking the same definition once per
-   # path instead (`--no-dedupe`) explodes combinatorially: a few hundred
-   # nodes become tens of thousands of records, and a doctor run that takes a
-   # second drags on for minutes.
-   #
-   # The will-descend guard is still needed: a sourcetree config that lists its
-   # own node would otherwise be descended into until the shell function
-   # nesting limit is hit. The node itself is still visited (and therefore
-   # reported), only the descent into its own subtree is stopped.
-   #
-   will_descend_callback='sde_dependency_doctor_will_descend() { [ "${_address}" = "${WALK_PARENT}" ] && return 1; return 0; }'
+   datasource="${1%/}"
+   [ -z "${datasource}" ] && datasource="/"
+
+   case "${SDE_DOCTOR_DESCENDED}" in
+      *"|${datasource}|"*)
+         return 1
+      ;;
+   esac
+
+   SDE_DOCTOR_DESCENDED="${SDE_DOCTOR_DESCENDED}|${datasource}|"
+   return 0
+}'
 
    "${MULLE_SOURCETREE:-mulle-sourcetree}" \
       --virtual-root \
       ${MULLE_TECHNICAL_FLAGS} \
       --silent-but-warn \
       walk \
-         --dedupe nodeline \
+         --no-dedupe \
          --pre-order \
          --no-bequeath \
          --walk-config \
@@ -3631,9 +3638,7 @@ sde::dependency::doctor_walk()
          --lenient \
          --eval-node \
          --declare-function "${will_descend_callback}" \
-         --declare-function "${did_descend_callback}" \
          --will-descend-callback sde_dependency_doctor_will_descend \
-         --did-descend-callback sde_dependency_doctor_did_descend \
          "$@" \
          "${callback}" \
       > "${tmpfile}"
@@ -4064,7 +4069,6 @@ sde::dependency::doctor_main()
          -v show_uuid="${show_uuid}" \
          -v fix="${fix}" \
          -v fixfile="${fixfile}" \
-         -v dsfile="${tmpfile}.datasources" \
          -v uname="${MULLE_UNAME}" \
          -v platforms="${platforms}" \
          "$(sde::dependency::doctor_awk_marks_functions)"'
@@ -4077,7 +4081,6 @@ sde::dependency::doctor_main()
          unfetched_count = 0
          squatted_count = 0
          external_count = 0
-         ds_count = 0
          uuid_count = 0
       }
 
@@ -4202,6 +4205,8 @@ sde::dependency::doctor_main()
       # at the file when two nodelines of one sourcetree share a UUID.
       #
       function doctor_config_relative(base, file) {
+         if (base == "." && substr(file, 1, 2) == "./")
+            return substr(file, 3)
          if (base != "." && substr(file, 1, length(base) + 1) == base "/")
             return substr(file, length(base) + 2)
          return file
@@ -4229,9 +4234,9 @@ sde::dependency::doctor_main()
 
          if (same_base && same_address) {
             #
-            # One node is defined more than once in the same sourcetree. The
-            # etc and share copies are collapsed before this, so this is a
-            # real duplicate inside one config file.
+            # One node is defined more than once in the same sourcetree (and
+            # therefore in the same config file). The etc over share rule
+            # means a published copy is not seen twice.
             #
             if (identical)
                print "   The same nodeline is listed more than once in the"
@@ -4289,21 +4294,52 @@ sde::dependency::doctor_main()
          marks = $12
          userinfo = $13
          exists = $14
+         nodeline = $15
+         configfile = $16
 
          #
-         # Remember every config the walk has visited, so that its nodelines
-         # can be checked for duplicate UUIDs. This happens before the
-         # platform filter: a UUID must be unique regardless of the platform a
-         # node is enabled on.
+         # Remember every config the walk has visited, so that a report can
+         # name the dependency that declares a nodeline.
          #
          if (datasource != "")
          {
             base = doctor_config_base(datasource)
             if (!(base in ds_owner))
-            {
                ds_owner[base] = parent
-               ds_list[++ds_count] = base
+         }
+
+         #
+         # Collect one occurrence per nodeline the walk has seen. This happens
+         # before the platform filter: a UUID must be unique regardless of the
+         # platform a node is enabled on. It also happens before the dedupe
+         # below, because a nodeline that the report shows only once may still
+         # be declared twice in one or more sourcetrees.
+         #
+         if (uuid != "")
+         {
+            if (!(uuid in uuid_occ_count))
+            {
+               uuid_occ_count[uuid] = 0
+               uuid_uuids[++uuid_count] = uuid
             }
+
+            k = ++uuid_occ_count[uuid]
+            uuid_line[uuid, k] = nodeline
+            uuid_base[uuid, k] = base
+            uuid_file[uuid, k] = configfile
+            uuid_address[uuid, k] = address
+         }
+
+         #
+         # The walk visits every nodeline, so that duplicate declarations are
+         # visible. The diagnosis itself wants each distinct nodeline only
+         # once, exactly as if the walk had deduplicated it itself.
+         #
+         if (nodeline != "")
+         {
+            if (nodeline in seen_nodeline)
+               next
+            seen_nodeline[nodeline] = 1
          }
 
          if (nodetype == "" || nodetype == "none")
@@ -4386,76 +4422,15 @@ sde::dependency::doctor_main()
       END {
          #
          # A UUID identifies one nodeline and is expected to be unique. The
-         # walk deduplicates by nodeline, so a UUID that a *different*
-         # nodeline reuses never shows up twice in the records above. Read the
-         # configs the walk visited and compare their nodelines instead.
+         # occurrences were collected from every nodeline the walk visited
+         # (`--no-dedupe`), so a UUID that another nodeline reuses is visible
+         # even when the two nodelines are identical.
          #
-         # The same nodeline may appear in the "etc" and the "share" config of
-         # the same datasource (a project publishes its sourcetree), so that
-         # pairing is not a duplicate.
+         # The walk resolves configuration files like every other
+         # mulle-sourcetree command: ".mulle/etc/sourcetree/config" supplants
+         # ".mulle/share/sourcetree/config" when both exist. The published
+         # copy of a node is therefore seen once, not twice.
          #
-         # A datasource whose whole config consists of nodelines that were
-         # deduped away produces no record. Add the datasources the walk
-         # entered (the did-descend callback) to the scan, so that such a
-         # sourcetree is checked for duplicate UUIDs too.
-         #
-         if (dsfile != "") {
-            while ((getline dline < dsfile) > 0) {
-               sub(/\r$/, "", dline)
-               sub(/[ \t]+$/, "", dline)
-               if (dline == "")
-                  continue
-
-               base = doctor_config_base(dline)
-               if (base in ds_owner)
-                  continue
-
-               owner = base
-               sub(/.*\//, "", owner)
-               ds_owner[base] = owner
-               ds_list[++ds_count] = base
-            }
-            close(dsfile)
-         }
-
-         for (d = 1; d <= ds_count; d++) {
-            base = ds_list[d]
-
-            configs = ".mulle/etc/sourcetree/config .mulle/share/sourcetree/config"
-            config_count = split(configs, config_paths, " ")
-
-            for (c = 1; c <= config_count; c++) {
-               file = base "/" config_paths[c]
-
-               while ((getline line < file) > 0) {
-                  sub(/\r$/, "", line)
-                  sub(/[ \t]+$/, "", line)
-                  if (line == "" || substr(line, 1, 1) == "#")
-                     continue
-
-                  if (split(line, fields, ";") < 4)
-                     continue
-                  uuid = fields[4]
-                  sub(/^[ \t]+/, "", uuid)
-                  sub(/[ \t]+$/, "", uuid)
-                  if (uuid == "")
-                     continue
-
-                  if (!(uuid in uuid_occ_count)) {
-                     uuid_occ_count[uuid] = 0
-                     uuid_uuids[++uuid_count] = uuid
-                  }
-
-                  k = ++uuid_occ_count[uuid]
-                  uuid_line[uuid, k] = line
-                  uuid_base[uuid, k] = base
-                  uuid_file[uuid, k] = file
-                  uuid_address[uuid, k] = fields[1]
-               }
-               close(file)
-            }
-         }
-
          #
          # A no-share-shirk node squats the share space that is named after
          # its basename. Any other node with that name is deliberately never
@@ -4708,37 +4683,16 @@ sde::dependency::doctor_main()
             uuid = uuid_uuids[u]
 
             #
-            # Collapse the published copy of a nodeline (the same node in the
-            # "etc" and the "share" config of one datasource). The lines may
-            # differ, because the share config is the published snapshot and
-            # the etc config may have been updated since; the UUID is still
-            # shared on purpose. A nodeline that is listed twice in the *same*
-            # file stays, because that is a real duplicate.
+            # Every occurrence is a real declaration: the walk resolves
+            # ".mulle/etc" over ".mulle/share" and reports every nodeline it
+            # reads. A UUID that only one nodeline uses is fine.
             #
-            split("", seen_key)
-            split("", seen_key_file)
-            n_occ = 0
-
-            for (k = 1; k <= uuid_occ_count[uuid]; k++) {
-               key = uuid_base[uuid, k] "|" uuid_address[uuid, k]
-               fkey = key "|" uuid_file[uuid, k]
-               if (!(fkey in seen_key_file)) {
-                  if (key in seen_key) {
-                     #
-                     # The published copy in another config of the same
-                     # datasource: keep the one from "etc", drop this one.
-                     #
-                     seen_key_file[fkey] = 1
-                     continue
-                  }
-                  seen_key[key] = 1
-               }
-               seen_key_file[fkey] = 1
-               occ[++n_occ] = k
-            }
-
+            n_occ = uuid_occ_count[uuid]
             if (n_occ < 2)
                continue
+
+            for (k = 1; k <= n_occ; k++)
+               occ[k] = k
 
             identical = 1
             all_same_base = 1

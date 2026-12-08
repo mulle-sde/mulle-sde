@@ -308,10 +308,12 @@ mulle-sde dependency add \
 sourcetrees of the dependencies, and reports structural problems. When the
 walk finds dependencies that are not fetched yet, it fetches them and walks
 again (see `--no-fetch`), so that the diagnosis is authoritative. The walk
-deduplicates by node definition, so each definition is visited once, not once
-per path that reaches it. That keeps the doctor as fast as a fetch even on a
-large tree, while a dependency that different parents define differently is
-still visited once per definition, which is what the conflict check needs:
+visits every nodeline, so that a duplicate declaration is visible even when
+two nodelines are identical, but never re-enters a sourcetree it has already
+entered. That keeps the doctor as fast as a fetch even on a large tree. The
+diagnosis itself deduplicates by node definition, so a dependency that
+different parents define differently is still visited once per definition,
+which is what the conflict check needs:
 
 - **Superfluous direct dependencies**: a dependency is listed directly in the
   project, but is also inherited from another dependency. The direct entry is
@@ -333,12 +335,13 @@ still visited once per definition, which is what the conflict check needs:
   once in the project sourcetree.
 - **Duplicate UUIDs**: a UUID identifies exactly one nodeline and must be
   unique, otherwise `mulle-sourcetree remove` and the merge of the `etc` and
-  `share` configurations act on the wrong node. The doctor reads the nodelines
-  of every sourcetree it walked and reports a UUID that is used by more than
-  one nodeline, naming both declarations and the sourcetrees they come from.
-  The same node in the `etc` and the `share` config of the same project is the
-  normal published copy and is not reported, even when the `share` config still
-  carries the tag of the last release. Fix one of the nodes with
+  `share` configurations act on the wrong node. The doctor reports a UUID that
+  is used by more than one nodeline, naming both declarations and the
+  sourcetrees they come from. It uses `mulle-sourcetree`'s own configuration
+  resolution, where `.mulle/etc/sourcetree/config` supplants
+  `.mulle/share/sourcetree/config`, so the published copy of a node is seen
+  only once and is not reported, even when the `share` config still carries
+  the tag of the last release. Fix one of the nodes with
   `mulle-sourcetree reuuid <node>` in the sourcetree that the report names,
   then reset the database. A UUID that is only duplicated inside the
   sourcetrees of dependencies is a property of those dependencies: it is
