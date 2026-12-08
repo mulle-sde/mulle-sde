@@ -14,6 +14,7 @@ Manage project dependencies including third-party libraries, frameworks, and rem
 - `etcs`: List all etc files in the built dependencies folder
 - `export`: Export dependency as script command
 - `fetch`: Fetch dependencies (same as `mulle-sde fetch`)
+- `freshen`: Update a dependency from its local project
 - `get`: Retrieve dependency settings from the sourcetree
 - `headers`: List all headers in the built dependencies folder
 - `libraries`: List all libraries in the built dependencies folder
@@ -404,6 +405,31 @@ Options:
 - `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
   only when issues were found)
 - `--no-uuid`: do not print UUIDs in the report
+
+### Dependency Freshen
+
+`mulle-sde dependency freshen <name>` updates an existing node from the
+project with the same name in `MULLE_FETCH_SEARCH_PATH`. It derives the
+nodetype, URL, tag, branch and marks exactly as `dependency add <name>` does
+for a local project, but applies them with `mulle-sourcetree set`, so the node
+keeps its position in the sourcetree, its UUID and the surrounding comments.
+Use it after a project moved to another repository owner or changed its tag
+scheme, without losing the node's place in the tree.
+
+The project must be found locally. If it is not, the node is left untouched
+and the command exits non-zero, so a batch freshen cannot silently skip a
+node. Several names are processed in turn and one failure does not stop the
+others.
+
+Because the fields are the ones `dependency add` would derive, the marks are
+replaced wholesale: project-specific marks such as `only-platform-*` are not
+preserved. Add them again with `mulle-sde dependency mark` if they are still
+wanted.
+
+```bash
+# Refresh from ../MulleFoundation/MulleObjCLinuxFoundation
+mulle-sde dependency freshen MulleObjCLinuxFoundation
+```
 
 ### When to Use Hidden Options
 

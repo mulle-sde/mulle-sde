@@ -1,0 +1,277 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   log_fluff "####################################" >&2
+   log_fluff ${MULLE_SDE} ${MULLE_SDE_FLAGS} "$@"
+   log_fluff "####################################" >&2
+
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+expect_no_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *${pattern}*)
+         fail "${description}
+Unexpected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+expect_line()
+{
+   local number="$1"
+   local expected="$2"
+   local file="$3"
+   local description="$4"
+
+   local actual
+
+   actual="`sed -n "${number}p" "${file}"`"
+
+   case "${actual}" in
+      ${expected}*)
+      ;;
+
+      *)
+         fail "${description}
+Expected line ${number} to start with: ${expected}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local output
+   local rc
+   local config
+   local uuid
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   log_verbose "Init project"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${directory}" \
+                    --project-name "FreshenTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init failed"
+
+   #
+   # A project that "dependency add <name>" would find in the search path.
+   # The basename of the search path entry becomes the repository owner.
+   #
+   local search_path
+   local project
+
+   r_make_tmp_directory || exit 1
+   search_path="${RVAL}/MulleFoundation"
+   search_path="${search_path:-/tmp/search/MulleFoundation}"
+   project="${search_path}/FreshenTarget"
+
+   mkdir_if_missing "${project}" || exit 1
+
+   (
+      cd "${directory}" &&
+      run_mulle_sde -s env set MULLE_FETCH_SEARCH_PATH "${search_path}" &&
+      #
+      # Do not ask github for the latest tag (slow, flaky, offline-hostile).
+      # The fallback tag "latest" is what a failed lookup produces anyway.
+      #
+      run_mulle_sde -s env set MULLE_DOMAIN /bin/false
+   ) >/dev/null 2>&1 || fail "could not set MULLE_FETCH_SEARCH_PATH"
+
+   config="${directory}/.mulle/etc/sourcetree/config"
+
+   mkdir_if_missing "${directory}/.mulle/etc/sourcetree" || exit 1
+
+   #
+   # A stale node in the middle of the tree, with a comment in front of it.
+   # The stale marks and owner must be replaced, the position and UUID must
+   # stay.
+   #
+   cat > "${config}" <<EOF || fail "could not write the sourcetree"
+# keep this comment
+before;tar;;11111111-1111-1111-1111-111111111111;file:///repos/before;;;;
+FreshenTarget;tar;no-header,only-platform-linux;22222222-2222-2222-2222-222222222222;\${FRESHENTARGET_URL:-https://github.com/StaleOrg/FreshenTarget/archive/\${MULLE_TAG}.tar.gz};\${FRESHENTARGET_BRANCH};\${FRESHENTARGET_TAG:-latest};;
+after;tar;;33333333-3333-3333-3333-333333333333;file:///repos/after;;;;
+EOF
+
+   #
+   # Scenario 1: freshen a node from its local project.
+   #
+   log_verbose "Scenario 1: freshen a dependency from its local project"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen FreshenTarget ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "dependency freshen failed (rc=$rc):
+${output}"
+
+   expect_match 'Freshened "FreshenTarget"' "${output}" \
+      "dependency freshen did not report a change"
+
+   expect_line 1 '# keep this comment' "${config}" \
+      "dependency freshen did not keep the leading comment"
+   expect_line 2 'before;' "${config}" \
+      "dependency freshen changed the position of the node"
+   expect_line 3 'FreshenTarget;' "${config}" \
+      "dependency freshen moved the node"
+   expect_line 4 'after;' "${config}" \
+      "dependency freshen changed the position of the node"
+
+   uuid="`awk -F';' '$1 == "FreshenTarget" { print $4 }' "${config}"`"
+
+   [ "${uuid}" = '22222222-2222-2222-2222-222222222222' ] \
+      || fail "dependency freshen changed the UUID (${uuid})"
+
+   line="`grep '^FreshenTarget;' "${config}"`"
+
+   expect_match 'https://github.com/MulleFoundation/FreshenTarget/archive/' "${line}" \
+      "dependency freshen did not update the repository owner"
+   expect_no_match 'StaleOrg' "${line}" \
+      "dependency freshen kept the stale repository owner"
+
+   #
+   # The fields must be exactly what "dependency add FreshenTarget" derives.
+   #
+   marks="`awk -F';' '$1 == "FreshenTarget" { print $3 }' "${config}"`"
+
+   [ "${marks}" = 'no-singlephase' ] \
+      || fail "dependency freshen derived marks \"${marks}\" instead of \"no-singlephase\""
+
+   tag="`awk -F';' '$1 == "FreshenTarget" { print $7 }' "${config}"`"
+
+   [ "${tag}" = '${FRESHEN_TARGET_TAG:-latest}' ] \
+      || fail "dependency freshen derived tag \"${tag}\""
+
+   #
+   # Scenario 2: a node whose project is not in the search path is left alone
+   # and the command fails.
+   #
+   log_verbose "Scenario 2: do not freshen what cannot be found"
+
+   before_config="`cat "${config}"`"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen before ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "dependency freshen returned 0 for a missing project"
+
+   expect_match 'No project "before" in MULLE_FETCH_SEARCH_PATH' "${output}" \
+      "dependency freshen did not explain that the project was not found"
+
+   [ "${before_config}" = "`cat "${config}"`" ] \
+      || fail "dependency freshen changed the sourcetree although the project was not found"
+
+   #
+   # Scenario 3: a node that is not in the local sourcetree is reported and the
+   # command fails.
+   #
+   log_verbose "Scenario 3: unknown node"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen NotANode ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "dependency freshen returned 0 for an unknown node"
+
+   expect_match 'No dependency "NotANode" in the local sourcetree' "${output}" \
+      "dependency freshen did not explain that the node is missing"
+
+   [ "${before_config}" = "`cat "${config}"`" ] \
+      || fail "dependency freshen changed the sourcetree although the node is missing"
+
+   #
+   # Scenario 4: freshen accepts several names and reports failures without
+   # stopping the successful ones.
+   #
+   log_verbose "Scenario 4: several names"
+
+   sed -i.bak 's#MulleFoundation#StaleOrg#' "${config}" || fail "could not restale the node"
+   rm -f "${config}.bak"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency freshen FreshenTarget NotANode ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "dependency freshen returned 0 although one name failed"
+
+   expect_match 'No dependency "NotANode"' "${output}" \
+      "dependency freshen did not report the failing name"
+
+   line="`grep '^FreshenTarget;' "${config}"`"
+
+   expect_match 'https://github.com/MulleFoundation/FreshenTarget/archive/' "${line}" \
+      "dependency freshen did not freshen the good name in a batch"
+
+   log_info "----- ALL PASSED -----"
+   cd /
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+   chmod -R u+w "${search_path}" 2>/dev/null
+   rmdir_safer "${search_path}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"

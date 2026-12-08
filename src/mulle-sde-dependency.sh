@@ -99,6 +99,7 @@ Commands:
    export     : export dependency as script command
    find       : find library or header or symbol of a given name
    fetch      : fetch dependencies (same as mulle-sde fetch)
+   freshen    : update a dependency from its local project
    get        : retrieve a dependency settings from the sourcetree
    headers    : list all headers in the built dependencies folder
    info       : for some dependencies there might be online help available
@@ -444,6 +445,270 @@ sde::dependency::show_main()
 
       [ "${printed_header}" = 'YES' ] && echo
    .done
+}
+
+
+sde::dependency::freshen_usage()
+{
+   [ "$#" -ne 0 ] && log_error "$1"
+
+    cat <<EOF >&2
+Usage:
+   ${MULLE_USAGE_NAME} dependency freshen [options] <name> ...
+
+   Refresh the URL, tag, branch and marks of a dependency from the project
+   with the same name in MULLE_FETCH_SEARCH_PATH.
+
+   This is what \`dependency add <name>\` would derive for a locally available
+   project, but the node keeps its position in the sourcetree (and its UUID).
+   Use it after a project moved to a new repository owner or got a new tag
+   scheme.
+
+   A dependency is only freshened if the project is found locally. If it is
+   not, the node is left untouched and the command fails.
+
+Examples:
+   ${MULLE_USAGE_NAME} dependency freshen MulleObjCLinuxFoundation
+
+EOF
+   exit 1
+}
+
+
+#
+#   Find "<name>" as a project directory in MULLE_FETCH_SEARCH_PATH. Returns
+#   the matching search path entry (not the project directory), because
+#   \`dependency add <name>\` uses its basename as the repository owner.
+#
+sde::dependency::r_freshen_search_path_entry()
+{
+   local name="$1"
+   local directory
+
+   RVAL=""
+
+   IFS=":"
+   for directory in ${MULLE_FETCH_SEARCH_PATH}
+   do
+      [ -z "${directory}" ] && continue
+
+      r_filepath_concat "${directory}" "${name}"
+      if [ -d "${RVAL}" ]
+      then
+         RVAL="${directory}"
+         IFS="${DEFAULT_IFS}"
+         return 0
+      fi
+   done
+   IFS="${DEFAULT_IFS}"
+
+   return 1
+}
+
+
+#
+#   Derive the node fields that \`dependency add <name>\` would use for a
+#   project found in MULLE_FETCH_SEARCH_PATH. Mirrors the single argument
+#   special case of sde::dependency::add_main and sets the same
+#   _address/_branch/_marks/_nodetype/_tag/_url variables as
+#   sde::dependency::__enhance_url.
+#
+sde::dependency::r_freshen_node_fields()
+{
+   local name="$1"
+
+   local entry
+   local user
+   local repo
+   local nodetype
+   local tag
+   local branch
+   local url
+   local marks
+   local dialect
+
+   if ! sde::dependency::r_freshen_search_path_entry "${name}"
+   then
+      return 1
+   fi
+   entry="${RVAL}"
+
+   r_simplified_absolutepath "${entry}"
+   r_basename "${RVAL}"
+   user="${RVAL}"
+
+   repo="${name}"
+   nodetype='tar'
+   branch=''
+
+   sde::dependency::r_compat_channel_tag "${user}/${repo}"
+   tag="${RVAL}"
+
+   #
+   # mulle organizations always use github archive URLs, everything else goes
+   # through mulle-domain. This is the same split as in add_main.
+   #
+   case "${user}" in
+      mulle-c|mulle-cc|mulle-gfx|mulle-objc|mulle-core|\
+mulle-concurrent|MulleEOF|MulleWeb|MulleFoundation|MulleUI)
+         url="https://github.com/${user}/${repo}/archive/\${MULLE_TAG}.tar.gz"
+      ;;
+
+      *)
+         url="`rexekutor "${MULLE_DOMAIN:-mulle-domain}" \
+                        ${MULLE_TECHNICAL_FLAGS} \
+                        ${MULLE_DOMAIN_FLAGS} \
+                     compose-url \
+                        --user "${user}" \
+                        --tag "${tag}" \
+                        --repo "${repo}" \
+                        --scm "${nodetype}" \
+                        github`" || return 1
+      ;;
+   esac
+
+   #
+   # Same dialect guess as add_main, so the marks come out identically.
+   #
+   case "${repo##*/}" in
+      *_*)
+         dialect='c'
+      ;;
+
+      [A-Z]*)
+         dialect='objc'
+      ;;
+
+      *)
+         dialect='c'
+      ;;
+   esac
+
+   marks="${DEPENDENCY_MARKS}"
+
+   case "${dialect}" in
+      'c')
+         #
+         # add_main computes a "no-singlephase" for mulle_*/Mulle* C
+         # dependencies but never assigns it, so add does not store it. Stay
+         # identical to what add actually produces.
+         #
+         r_comma_concat "${DEPENDENCY_C_MARKS}" "${marks}"
+         marks="${RVAL}"
+      ;;
+
+      'objc')
+         r_comma_concat "${DEPENDENCY_OBJC_MARKS}" "${marks}"
+         marks="${RVAL}"
+      ;;
+   esac
+
+   sde::dependency::__enhance_url "${url}" \
+                                  "${tag}" \
+                                  "${branch}" \
+                                  "${nodetype}" \
+                                  "${repo}" \
+                                  "${marks}"
+}
+
+
+sde::dependency::freshen_main()
+{
+   log_entry "sde::dependency::freshen_main" "$@"
+
+   while [ $# -ne 0 ]
+   do
+      case "$1" in
+         -h|--help|help)
+            sde::dependency::freshen_usage
+         ;;
+
+         --)
+            shift
+            break
+         ;;
+
+         -*)
+            sde::dependency::freshen_usage "Unknown option \"$1\""
+         ;;
+
+         *)
+            break
+         ;;
+      esac
+
+      shift
+   done
+
+   [ $# -ne 0 ] || sde::dependency::freshen_usage "missing dependency name"
+
+   local name
+   local address
+   local rc
+
+   rc=0
+
+   for name in "$@"
+   do
+      #
+      # Only touch a node that actually exists in the local sourcetree.
+      #
+      #
+      # Use printf instead of log_warning: these are the answers of the
+      # command, so they must also appear with --silent.
+      #
+      if ! address="`rexekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+                                 ${MULLE_TECHNICAL_FLAGS} \
+                                 ${MULLE_SOURCETREE_FLAGS:-} \
+                              get --no-fuzzy --if-present "${name}" address`"
+      then
+         printf 'No dependency "%s" in the local sourcetree.\n' "${name}" >&2
+         rc=1
+         continue
+      fi
+
+      if [ "${address}" != "${name}" ]
+      then
+         printf '"%s" resolves to the node "%s", not freshening it.\n' \
+                "${name}" "${address}" >&2
+         rc=1
+         continue
+      fi
+
+      #
+      # "if it cant be found then dont do it": no local project, no change.
+      #
+      if ! sde::dependency::r_freshen_node_fields "${name}"
+      then
+         printf 'No project "%s" in MULLE_FETCH_SEARCH_PATH, not freshening it.\n' \
+                "${name}" >&2
+         rc=1
+         continue
+      fi
+
+      #
+      # set changes the nodeline in place, so the position in the sourcetree
+      # (and the UUID) stays the same.
+      #
+      if ! MULLE_USAGE_NAME="${MULLE_USAGE_NAME} dependency" \
+         exekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+                        ${MULLE_TECHNICAL_FLAGS} \
+                        ${MULLE_SOURCETREE_FLAGS:-} \
+                     set --no-fuzzy "${name}" \
+                        nodetype "${_nodetype}" \
+                        url "${_url}" \
+                        tag "${_tag}" \
+                        branch "${_branch}" \
+                        marks "${_marks}" \
+                        fetchoptions ""
+      then
+         rc=1
+      else
+         printf 'Freshened "%s" in the local sourcetree.\n' "${name}"
+      fi
+   done
+
+   return $rc
 }
 
 
@@ -3232,6 +3497,16 @@ EOF
 
 
 #
+#   Remove the walk output and the datasource list that accompanies it.
+#
+sde::dependency::doctor_remove_walk_files()
+{
+   remove_file_if_present "$1"
+   remove_file_if_present "$1.datasources"
+}
+
+
+#
 #   Walk the sourcetree for the doctor and write the tab-separated node
 #   records to <tmpfile>. Extra arguments are passed through to
 #   `mulle-sourcetree walk` (from the user's `-- ...`).
@@ -3245,9 +3520,25 @@ sde::dependency::doctor_walk()
    shift
 
    local callback
+   local datasource_file
+   local did_descend_callback
    local will_descend_callback
 
+   #
+   # The walk records only carry a datasource when one of its nodelines
+   # survived the nodeline dedupe. A sourcetree whose whole config is a copy
+   # of nodelines visited earlier would produce no record at all, so its
+   # duplicate UUIDs would go unnoticed. Collect every datasource the walk
+   # enters in a separate file, so the analysis can scan all of them.
+   #
+   datasource_file="${tmpfile}.datasources"
+   : > "${datasource_file}"
+   SDE_DOCTOR_DATASOURCE_FILE="${datasource_file}"
+   export SDE_DOCTOR_DATASOURCE_FILE
+
    callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}" "$([ -e "${NODE_FILENAME}" ] && echo 1 || echo 0)"'
+
+   did_descend_callback='sde_dependency_doctor_did_descend() { printf "%s\n" "$1" >> "${SDE_DOCTOR_DATASOURCE_FILE}"; }'
 
    #
    # Deduplicate by nodeline, so that each distinct node definition is walked
@@ -3280,7 +3571,9 @@ sde::dependency::doctor_walk()
          --lenient \
          --eval-node \
          --declare-function "${will_descend_callback}" \
+         --declare-function "${did_descend_callback}" \
          --will-descend-callback sde_dependency_doctor_will_descend \
+         --did-descend-callback sde_dependency_doctor_did_descend \
          "$@" \
          "${callback}" \
       > "${tmpfile}"
@@ -3607,7 +3900,7 @@ sde::dependency::doctor_main()
 
    if [ $rc -ne 0 ]
    then
-      remove_file_if_present "${tmpfile}"
+      sde::dependency::doctor_remove_walk_files "${tmpfile}"
       return $rc
    fi
 
@@ -3664,7 +3957,7 @@ sde::dependency::doctor_main()
 
             if [ $rc -ne 0 ]
             then
-               remove_file_if_present "${tmpfile}"
+               sde::dependency::doctor_remove_walk_files "${tmpfile}"
                return $rc
             fi
          fi
@@ -3711,6 +4004,7 @@ sde::dependency::doctor_main()
          -v show_uuid="${show_uuid}" \
          -v fix="${fix}" \
          -v fixfile="${fixfile}" \
+         -v dsfile="${tmpfile}.datasources" \
          -v uname="${MULLE_UNAME}" \
          -v platforms="${platforms}" \
          "$(sde::dependency::doctor_awk_marks_functions)"'
@@ -3977,6 +4271,30 @@ sde::dependency::doctor_main()
          # the same datasource (a project publishes its sourcetree), so that
          # pairing is not a duplicate.
          #
+         # A datasource whose whole config consists of nodelines that were
+         # deduped away produces no record. Add the datasources the walk
+         # entered (the did-descend callback) to the scan, so that such a
+         # sourcetree is checked for duplicate UUIDs too.
+         #
+         if (dsfile != "") {
+            while ((getline dline < dsfile) > 0) {
+               sub(/\r$/, "", dline)
+               sub(/[ \t]+$/, "", dline)
+               if (dline == "")
+                  continue
+
+               base = doctor_config_base(dline)
+               if (base in ds_owner)
+                  continue
+
+               owner = base
+               sub(/.*\//, "", owner)
+               ds_owner[base] = owner
+               ds_list[++ds_count] = base
+            }
+            close(dsfile)
+         }
+
          for (d = 1; d <= ds_count; d++) {
             base = ds_list[d]
 
@@ -4000,33 +4318,15 @@ sde::dependency::doctor_main()
                   if (uuid == "")
                      continue
 
-                  if (!(uuid in uuid_first)) {
-                     uuid_first[uuid] = line
-                     uuid_first_base[uuid] = base
-                     uuid_first_file[uuid] = file
+                  if (!(uuid in uuid_occ_count)) {
+                     uuid_occ_count[uuid] = 0
                      uuid_uuids[++uuid_count] = uuid
-                     continue
                   }
 
-                  if (line == uuid_first[uuid] && base == uuid_first_base[uuid])
-                  {
-                     #
-                     # the published copy of the very same nodeline, or the
-                     # same nodeline listed more than once in one config
-                     #
-                     if (file != uuid_first_file[uuid])
-                        continue
-                     if (!(uuid in uuid_other)) {
-                        uuid_other[uuid] = line
-                        uuid_other_base[uuid] = base
-                     }
-                     continue
-                  }
-
-                  if (!(uuid in uuid_other)) {
-                     uuid_other[uuid] = line
-                     uuid_other_base[uuid] = base
-                  }
+                  k = ++uuid_occ_count[uuid]
+                  uuid_line[uuid, k] = line
+                  uuid_base[uuid, k] = base
+                  uuid_file[uuid, k] = file
                }
                close(file)
             }
@@ -4282,27 +4582,61 @@ sde::dependency::doctor_main()
          #
          for (u = 1; u <= uuid_count; u++) {
             uuid = uuid_uuids[u]
-            if (!(uuid in uuid_other))
+
+            #
+            # Collapse the published copy of a nodeline (the same line in the
+            # "etc" and the "share" config of one datasource). A nodeline that
+            # is listed twice in the *same* file stays, because that is a real
+            # duplicate.
+            #
+            split("", seen_line)
+            split("", seen_file)
+            n_occ = 0
+
+            for (k = 1; k <= uuid_occ_count[uuid]; k++) {
+               key = uuid_base[uuid, k] "|" uuid_line[uuid, k]
+               if (key in seen_line) {
+                  if (uuid_file[uuid, k] != seen_file[key])
+                     continue
+               } else {
+                  seen_line[key] = 1
+                  seen_file[key] = uuid_file[uuid, k]
+               }
+               occ[++n_occ] = k
+            }
+
+            if (n_occ < 2)
                continue
 
             issue_count++
             print ""
             print "Duplicate UUID \"" uuid "\":"
-            if (uuid_other[uuid] == uuid_first[uuid] &&
-                uuid_other_base[uuid] == uuid_first_base[uuid]) {
+
+            identical = 1
+            all_same_base = 1
+            for (k = 2; k <= n_occ; k++) {
+               if (uuid_line[uuid, occ[k]] != uuid_line[uuid, occ[1]])
+                  identical = 0
+               if (uuid_base[uuid, occ[k]] != uuid_base[uuid, occ[1]])
+                  all_same_base = 0
+            }
+
+            if (identical && all_same_base) {
                print "   The same nodeline is listed more than once in the"
-               print "   sourcetree of " doctor_declared_in(uuid_first_base[uuid]) ":"
-               print "      " doctor_nodeline_address(uuid_first[uuid])
+               print "   sourcetree of " doctor_declared_in(uuid_base[uuid, occ[1]]) ":"
+               print "      " doctor_nodeline_address(uuid_line[uuid, occ[1]])
             } else {
                print "   A UUID identifies one nodeline and must be unique, but this"
-               if (uuid_first_base[uuid] == uuid_other_base[uuid])
+               if (all_same_base)
                   print "   one is used by more than one nodeline:"
                else
                   print "   one is used in more than one sourcetree:"
-               print "      " doctor_nodeline_address(uuid_first[uuid]) " (from " doctor_declared_in(uuid_first_base[uuid]) ")"
-               print "      " doctor_nodeline_address(uuid_other[uuid]) " (from " doctor_declared_in(uuid_other_base[uuid]) ")"
-               if (uuid_other[uuid] == uuid_first[uuid])
-                  print "   The two nodelines are identical, so a sourcetree config was copied."
+               for (k = 1; k <= n_occ; k++) {
+                  i = occ[k]
+                  print "      " doctor_nodeline_address(uuid_line[uuid, i]) " (from " doctor_declared_in(uuid_base[uuid, i]) ")"
+               }
+               if (identical)
+                  print "   The nodelines are identical, so a sourcetree config was copied."
             }
             print "   Commands like `mulle-sourcetree remove` and the merge of share"
             print "   and etc configurations then act on the wrong node."
@@ -4313,10 +4647,14 @@ sde::dependency::doctor_main()
             # touched.
             #
             if (fix && fixfile != "") {
-               if (!doctor_config_base_is_local(uuid_first_base[uuid]) ||
-                   !doctor_config_base_is_local(uuid_other_base[uuid])) {
+               any_foreign = 0
+               for (k = 1; k <= n_occ; k++)
+                  if (!doctor_config_base_is_local(uuid_base[uuid, occ[k]]))
+                     any_foreign = 1
+
+               if (any_foreign) {
                   print "   Not fixed: the nodelines live outside the local sourcetree."
-               } else if (uuid_other[uuid] == uuid_first[uuid]) {
+               } else if (identical) {
                   #
                   # `mulle-sourcetree remove` deletes every nodeline with that
                   # address, so removing "one" of them is not possible. Leave
@@ -4324,8 +4662,8 @@ sde::dependency::doctor_main()
                   #
                   print "   Not fixed: remove the unwanted entry by hand and add it again."
                } else {
-                  print "   Fixing: giving \"" doctor_nodeline_address(uuid_first[uuid]) "\" a fresh UUID."
-                  print "reuuid\t" doctor_nodeline_address(uuid_first[uuid]) "\tgive \"" doctor_nodeline_address(uuid_first[uuid]) "\" a fresh UUID" > fixfile
+                  print "   Fixing: giving \"" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\" a fresh UUID."
+                  print "reuuid\t" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\tgive \"" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\" a fresh UUID" > fixfile
                }
             } else {
                print "   Give the node a fresh UUID with"
@@ -4409,17 +4747,17 @@ sde::dependency::doctor_main()
       # The walk records still carry the old UUIDs and nodelines. Walk again,
       # so the next analysis sees the fixed sourcetree.
       #
-      remove_file_if_present "${tmpfile}"
+      sde::dependency::doctor_remove_walk_files "${tmpfile}"
 
       if ! sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
       then
-         remove_file_if_present "${tmpfile}"
+         sde::dependency::doctor_remove_walk_files "${tmpfile}"
          remove_file_if_present "${fixfile}"
          return 1
       fi
    done
 
-   remove_file_if_present "${tmpfile}"
+   sde::dependency::doctor_remove_walk_files "${tmpfile}"
 
    if [ ! -z "${fixfile}" ]
    then
@@ -4608,6 +4946,7 @@ downloads
 etcs
 export
 fetch
+freshen
 get
 headers
 insert
@@ -4661,6 +5000,11 @@ unmark"
          include "sde::fetch"
 
          sde::fetch::main "$@"
+      ;;
+
+      freshen)
+         sde::dependency::freshen_main "$@"
+         return $?
       ;;
 
       get|export)

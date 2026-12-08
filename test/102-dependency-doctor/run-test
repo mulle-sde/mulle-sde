@@ -832,7 +832,7 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
 
    expect_match 'Duplicate direct dependency "dup"' "${fixed}" \
       "doctor --fix-uuid should leave the duplicate direct entry alone"
-   expect_no_match 'Duplicate UUID' "${fixed}" \
+   expect_no_match 'Duplicate UUID "eeeeeeee-1111-1111-1111-111111111111"' "${fixed}" \
       "doctor --fix-uuid still reports the fixed duplicate UUID"
 
    #
@@ -957,6 +957,62 @@ ${output}"
 
    [ "${uuidalpha}" != "${uuidbeta}" ] \
       || fail "doctor --fix-uuid did not give alpha and beta different UUIDs"
+
+   #
+   # Scenario 17: a sourcetree whose whole config consists of nodelines that
+   # the walk deduplicated away must still be scanned for duplicate UUIDs.
+   #
+   log_verbose "Scenario 17: a config that is entirely a copy is still scanned"
+
+   r_make_tmp_directory || exit 1
+   copied_directory="${RVAL}"
+   copied_directory="${copied_directory:-/tmp/build-copied}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${copied_directory}" \
+                    --project-name "CopiedConfigTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the copied config project failed"
+
+   copied_stash="${copied_directory}/stash"
+
+   (
+      cd "${copied_directory}" &&
+      mulle-sourcetree -s add --nodetype git --address copied "file:///repos/copied" &&
+      mulle-sourcetree -s add --nodetype git --address carrier "file:///repos/carrier"
+   ) || fail "dependency add copied/carrier failed"
+
+   write_stash_config "${copied_stash}" "copied" '# copied has no dependencies'
+
+   copied_config="${copied_directory}/.mulle/etc/sourcetree/config"
+
+   #
+   # The carrier's config contains only the "copied" nodeline, which is
+   # identical to the local one. The walk deduplicates it away, so the
+   # carrier's sourcetree produces no record at all.
+   #
+   write_stash_config "${copied_stash}" "carrier" \
+      "`grep '^copied;' "${copied_config}"`"
+
+   output="`( cd "${copied_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Duplicate UUID' "${output}" \
+      "doctor did not scan a dependency config that was deduplicated away"
+   expect_match 'copied (from the project)' "${output}" \
+      "doctor did not name the local nodeline of the copied config"
+   expect_match 'copied (from "carrier")' "${output}" \
+      "doctor did not name the dependency nodeline of the copied config"
+
+   output="`( cd "${copied_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the copied duplicate is outside the local sourcetree"
+   expect_match 'Not fixed: the nodelines live outside the local sourcetree.' "${output}" \
+      "doctor --fix-uuid did not refuse to fix the copied duplicate"
+
+   chmod -R u+w "${copied_directory}" 2>/dev/null
+   rmdir_safer "${copied_directory}"
 
    log_info "----- ALL PASSED -----"
    cd /

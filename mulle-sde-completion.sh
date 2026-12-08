@@ -196,7 +196,7 @@ __mulle_sde_cmd_options_raw() {
 __mulle_sde_subcommand_fallback() {
   case "$1" in
     dependency|dep)
-      echo "add insert comment config duplicate craftinfo doctor export fetch find get headers libraries list mark move rcopy remove set binaries etcs info shares source-dir unmark"
+      echo "add insert comment config duplicate craftinfo doctor export fetch find freshen get headers libraries list mark move rcopy remove set binaries etcs info shares source-dir unmark"
     ;;
     library|lib|libraries)
       echo "add export get list remove set"
@@ -559,7 +559,7 @@ __mulle_sde_complete_positional() {
 
   # Dependency names
   case "$cmd:$sub" in
-    dependency:get|dependency:set|dependency:remove|dependency:mark|dependency:unmark|dependency:move|dependency:export|dependency:craftinfo|dependency:duplicate)
+    dependency:get|dependency:set|dependency:remove|dependency:mark|dependency:unmark|dependency:move|dependency:export|dependency:craftinfo|dependency:duplicate|dependency:freshen)
       __mulle_sde_complete_dependencies "$cur"; return
     ;;
     craftinfo:get|craftinfo:set|craftinfo:list|craftinfo:remove|craftinfo:create|craftinfo:script|craftinfo:unset|craftinfo:export)
