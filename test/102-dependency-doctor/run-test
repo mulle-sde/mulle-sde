@@ -1207,6 +1207,129 @@ ${output}"
    chmod -R u+w "${published_directory}" 2>/dev/null
    rmdir_safer "${published_directory}"
 
+   #
+   # Scenario 20: mulle-objc-tools must be the last dependency and a startup
+   # dependency must come before it.
+   #
+   log_verbose "Scenario 20: mulle-objc-tools must be last"
+
+   r_make_tmp_directory || exit 1
+   order_directory="${RVAL}"
+   order_directory="${order_directory:-/tmp/build-order}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${order_directory}" \
+                    --project-name "OrderTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the order project failed"
+
+   (
+      cd "${order_directory}" &&
+      mulle-sourcetree -s add --nodetype git --address mulle-objc-tools "file:///repos/objc-tools" &&
+      mulle-sourcetree -s add --nodetype git --address MulleObjC-startup "file:///repos/startup" &&
+      mulle-sourcetree -s add --nodetype git --address mulle-testallocator "file:///repos/testallocator"
+   ) || fail "could not add the ordering dependencies"
+
+   output="`( cd "${order_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --strict --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "doctor returned zero despite an ordering issue:
+${output}"
+
+   expect_match 'Dependency order of "mulle-objc-tools":' "${output}" \
+      "doctor did not report that mulle-objc-tools is not last"
+   expect_match '"MulleObjC-startup" (a startup dependency must come first)' "${output}" \
+      "doctor did not report that the startup dependency comes after mulle-objc-tools"
+   expect_match 'mulle-sde dependency move mulle-objc-tools to bottom' "${output}" \
+      "doctor did not tell how to move mulle-objc-tools"
+   expect_no_match 'Multiple startup dependencies' "${output}" \
+      "doctor reported multiple startup dependencies for a single one"
+   expect_no_match 'Dependency order of "mulle-testallocator"' "${output}" \
+      "doctor reported mulle-testallocator although it is last"
+
+   #
+   # Scenario 21: only one startup dependency, and mulle-testallocator is
+   # dead last.
+   #
+   log_verbose "Scenario 21: startup uniqueness and mulle-testallocator last"
+
+   r_make_tmp_directory || exit 1
+   order_directory2="${RVAL}"
+   order_directory2="${order_directory2:-/tmp/build-order2}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${order_directory2}" \
+                    --project-name "OrderTest2" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the second order project failed"
+
+   (
+      cd "${order_directory2}" &&
+      mulle-sourcetree -s add --nodetype git --address Foundation-startup "file:///repos/startup" &&
+      mulle-sourcetree -s add --nodetype git --address MulleObjC-startup "file:///repos/startup2" &&
+      mulle-sourcetree -s add --nodetype git --address mulle-testallocator "file:///repos/testallocator" &&
+      mulle-sourcetree -s add --nodetype git --address mdep "file:///repos/mdep"
+   ) || fail "could not add the second set of ordering dependencies"
+
+   output="`( cd "${order_directory2}" && run_mulle_sde -s --mulle-no-color dependency doctor --strict --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "doctor returned zero despite ordering issues:
+${output}"
+
+   expect_match 'Multiple startup dependencies:' "${output}" \
+      "doctor did not report the multiple startup dependencies"
+   expect_match '"Foundation-startup"' "${output}" \
+      "doctor did not name the first startup dependency"
+   expect_match '"MulleObjC-startup"' "${output}" \
+      "doctor did not name the second startup dependency"
+   expect_match 'Dependency order of "mulle-testallocator":' "${output}" \
+      "doctor did not report that mulle-testallocator is not last"
+   expect_match 'mulle-sde dependency move mulle-testallocator to bottom' "${output}" \
+      "doctor did not tell how to move mulle-testallocator"
+
+   chmod -R u+w "${order_directory2}" 2>/dev/null
+   rmdir_safer "${order_directory2}"
+
+   #
+   # Scenario 22: the correct order is not reported.
+   #
+   log_verbose "Scenario 22: correct dependency order is clean"
+
+   r_make_tmp_directory || exit 1
+   order_directory3="${RVAL}"
+   order_directory3="${order_directory3:-/tmp/build-order3}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${order_directory3}" \
+                    --project-name "OrderTest3" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the third order project failed"
+
+   (
+      cd "${order_directory3}" &&
+      mulle-sourcetree -s add --nodetype git --address MulleObjC-startup "file:///repos/startup" &&
+      mulle-sourcetree -s add --nodetype git --address mdep "file:///repos/mdep" &&
+      mulle-sourcetree -s add --nodetype git --address mulle-objc-tools "file:///repos/objc-tools" &&
+      mulle-sourcetree -s add --nodetype git --address mulle-testallocator "file:///repos/testallocator"
+   ) || fail "could not add the correctly ordered dependencies"
+
+   output="`( cd "${order_directory3}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_no_match 'Dependency order of' "${output}" \
+      "doctor reported a correct dependency order as an issue"
+   expect_no_match 'Multiple startup dependencies' "${output}" \
+      "doctor reported a single startup dependency as multiple"
+
+   chmod -R u+w "${order_directory3}" 2>/dev/null
+   rmdir_safer "${order_directory3}"
+
+   chmod -R u+w "${order_directory}" 2>/dev/null
+   rmdir_safer "${order_directory}"
+
    log_info "----- ALL PASSED -----"
    cd /
    chmod -R u+w "${directory}" 2>/dev/null

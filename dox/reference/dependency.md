@@ -353,6 +353,20 @@ which is what the conflict check needs:
   space before the other entry is fetched. If the regular entry comes first,
   the wrong library may be fetched and linked. This is the same kind of
   duplicate-name check as the star test, just for amalgamations.
+- **Dependency order**: mulle-sde builds the direct dependencies from top to
+  bottom, which gives a few rules that a config cannot express. The doctor
+  reports them:
+  - `mulle-objc-tools` is the ObjC compiler and must be the last dependency.
+    Only `mulle-testallocator` may follow it.
+  - A project uses at most one `*-startup` library. If there is one, it must
+    come before `mulle-objc-tools`.
+  - `mulle-testallocator` overrides memory allocation and must be the very
+    last dependency.
+
+  Only nodes that are actually built take part: a `none` (system library),
+  `local` (craftinfo) or `file` node is not a dependency, and neither is a
+  node marked `no-dependency`. Reorder with
+  `mulle-sde dependency move <name> to bottom`.
 - **Unfetched dependencies**: a dependency could not be fetched, so its
   subtree could not be walked. The doctor says so and does not claim a clean
   bill of health, because the diagnosis would be incomplete. A dependency that

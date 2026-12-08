@@ -3508,6 +3508,12 @@ Usage:
         no-platform-*) is not part of the diagnosis, and a clib URL whose
         @version is already selected by the branch is not a difference.
       * duplicate direct entries
+      * a direct dependency order that breaks a build rule: mulle-objc-tools
+        is the ObjC compiler and must be the last dependency (only
+        mulle-testallocator may follow it), a project must not use more than
+        one "*-startup" library, that library must come before
+        mulle-objc-tools, and mulle-testallocator must be the very last
+        dependency
       * UUIDs that are used by more than one nodeline. A UUID is supposed to
         be unique, otherwise `mulle-sourcetree remove` and the merge of the
         share and etc configurations act on the wrong node.
@@ -4082,6 +4088,10 @@ sde::dependency::doctor_main()
          squatted_count = 0
          external_count = 0
          uuid_count = 0
+         direct_order_count = 0
+         tools_pos = 0
+         testalloc_pos = 0
+         startup_count = 0
       }
 
       #
@@ -4213,6 +4223,17 @@ sde::dependency::doctor_main()
       }
 
       #
+      # The address of a duplicated node carries a "#<n>" suffix (see
+      # `mulle-sourcetree duplicate`), so that the platform specific copies
+      # of one dependency have different addresses. The ordering rules care
+      # about the dependency, not the copy.
+      #
+      function doctor_order_name(address) {
+         sub(/#[0-9]+$/, "", address)
+         return address
+      }
+
+      #
       # Print the occurrences of one duplicated UUID (the "occ" array was
       # filled by the caller) and return 1 if all of them are identical.
       #
@@ -4328,6 +4349,29 @@ sde::dependency::doctor_main()
             uuid_base[uuid, k] = base
             uuid_file[uuid, k] = configfile
             uuid_address[uuid, k] = address
+         }
+
+         #
+         # Remember the order in which the project itself lists its
+         # dependencies. This must happen before the nodeline dedupe, because
+         # a dependency that is also inherited from an earlier dependency was
+         # already visited at a deeper level and would otherwise be skipped
+         # here. Only nodes that are actually built take part in the order:
+         # "none" (system library), "local" (craftinfo) and "file" nodes are
+         # not dependencies, and a "no-dependency" node is not one either.
+         #
+         if (level == 0 && parent == "." &&
+             nodetype != "" && nodetype != "none" &&
+             nodetype != "local" && nodetype != "file" &&
+             !(marks ~ /(^|,)no-dependency(,|$)/) &&
+             doctor_is_platform_enabled(marks) &&
+             doctor_mark_enable(marks, "os-" uname))
+         {
+            if (!(address in direct_order_seen))
+            {
+               direct_order_seen[address] = 1
+               direct_order[++direct_order_count] = address
+            }
          }
 
          #
@@ -4615,6 +4659,85 @@ sde::dependency::doctor_main()
             }
          }
 
+         #
+         # Two orderings that a sourcetree config cannot express. mulle-sde
+         # builds the dependencies from top to bottom, so:
+         #
+         #   * mulle-objc-tools is the ObjC compiler and is crafted last. It
+         #     must therefore be the last dependency. Only
+         #     mulle-testallocator, which overrides the memory allocator and
+         #     must be linked last, is allowed to follow it.
+         #   * a project uses at most one "*-startup" library, and it must
+         #     come before mulle-objc-tools. Otherwise the compiler is built
+         #     against a startup library that is not there yet.
+         #
+         for (o = 1; o <= direct_order_count; o++) {
+            nm = doctor_order_name(direct_order[o])
+            if (nm == "mulle-objc-tools") {
+               tools_pos = o
+               tools_name = direct_order[o]
+            } else if (nm == "mulle-testallocator") {
+               testalloc_pos = o
+               testalloc_name = direct_order[o]
+            } else if (nm ~ /-startup$/) {
+               startup_addr[++startup_count] = direct_order[o]
+            }
+         }
+
+         if (startup_count > 1) {
+            issue_count++
+            print ""
+            print "Multiple startup dependencies:"
+            print "   The project lists more than one \"*-startup\" dependency:"
+            for (s = 1; s <= startup_count; s++)
+               print "      \"" startup_addr[s] "\""
+            print "   A project can only use one startup library. Remove the others."
+         }
+
+         if (tools_pos > 0) {
+            follow_count = 0
+            for (o = tools_pos + 1; o <= direct_order_count; o++) {
+               if (doctor_order_name(direct_order[o]) != "mulle-testallocator")
+                  follow[++follow_count] = o
+            }
+            if (follow_count > 0) {
+               issue_count++
+               print ""
+               print "Dependency order of \"" tools_name "\":"
+               print "   \"" tools_name "\" is the ObjC compiler and must be the last"
+               print "   dependency. Only \"mulle-testallocator\" may follow it, but"
+               print "   these come after it:"
+               for (f = 1; f <= follow_count; f++) {
+                  o = follow[f]
+                  if (doctor_order_name(direct_order[o]) ~ /-startup$/)
+                     print "      \"" direct_order[o] "\" (a startup dependency must come first)"
+                  else
+                     print "      \"" direct_order[o] "\""
+               }
+               print "   Move it to the bottom with"
+               print "      mulle-sde dependency move " tools_name " to bottom"
+            }
+         }
+
+         if (testalloc_pos > 0 && testalloc_pos != direct_order_count) {
+            follow_count = 0
+            for (o = testalloc_pos + 1; o <= direct_order_count; o++) {
+               if (doctor_order_name(direct_order[o]) != "mulle-testallocator")
+                  follow[++follow_count] = o
+            }
+            if (follow_count > 0) {
+               issue_count++
+               print ""
+               print "Dependency order of \"" testalloc_name "\":"
+               print "   \"" testalloc_name "\" overrides memory allocation and must be"
+               print "   the very last dependency, but these come after it:"
+               for (f = 1; f <= follow_count; f++)
+                  print "      \"" direct_order[follow[f]] "\""
+               print "   Move it to the bottom with"
+               print "      mulle-sde dependency move " testalloc_name " to bottom"
+            }
+         }
+
          for (s = 1; s <= self_count; s++) {
             i = self_list[s]
             issue_count++
@@ -4880,6 +5003,13 @@ sde::dependency::doctor_main()
          *"Duplicate direct dependency"*|*"Superfluous direct dependency"*|*"Amalgamation ordering"*)
             tips="   ${C_INFO}mulle-sde dependency list -c${C_RESET}   : show the direct dependencies in order
    ${C_INFO}mulle-sourcetree list -l -_${C_RESET}    : show the sourcetree with UUIDs"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Dependency order of"*|*"Multiple startup dependencies"*)
+            tips="${tips}
+   ${C_INFO}mulle-sde dependency move <name> to bottom${C_RESET} : reorder a dependency"
          ;;
       esac
 
