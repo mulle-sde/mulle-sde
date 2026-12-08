@@ -3210,7 +3210,7 @@ Usage:
 Options:
    --strict      : exit with a non-zero status if any issue is found
    --fix-uuid    : give duplicate UUIDs in the local sourcetree a fresh UUID,
-                   then report what is left
+                   then report what is left. Exits non-zero if issues remain
    --no-fetch    : do not fetch missing dependencies (the diagnosis may then
                    be incomplete)
    --no-tips     : do not print the tips (tips only appear in vibecoding mode
@@ -4494,13 +4494,23 @@ EOF
    if [ "${OPTION_FIX_UUID}" = 'YES' -a $rc -ne 0 ]
    then
       printf '\nOnly duplicate UUIDs in the local sourcetree are fixed automatically.\n'
-      printf 'Everything else needs manual review.\n'
+      printf 'The remaining issues need attention, so the exit status is non-zero.\n'
    fi
 
    if [ "${OPTION_STRICT}" = 'YES' ]
    then
       return $rc
    fi
+
+   #
+   # A fix run that could not fix everything must not look successful: the
+   # caller has to notice that manual work is left.
+   #
+   if [ "${OPTION_FIX_UUID}" = 'YES' -a $rc -ne 0 ]
+   then
+      return 1
+   fi
+
    return 0
 }
 

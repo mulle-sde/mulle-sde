@@ -793,6 +793,7 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
    log_verbose "Scenario 13: fix duplicate UUIDs in the local sourcetree"
 
    output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
 
    expect_match 'Fixing the local sourcetree:' "${output}" \
       "doctor --fix-uuid did not fix anything"
@@ -800,6 +801,14 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       "doctor --fix-uuid did not report the fixed state"
    expect_match 'Reset the database afterwards: mulle-sde clean all' "${output}" \
       "doctor --fix-uuid did not remind the user to reset the database"
+
+   #
+   # The duplicate direct entry is not fixable here, so a fix run must not
+   # report success.
+   #
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although issues remain"
+   expect_match 'The remaining issues need attention, so the exit status is non-zero.' "${output}" \
+      "doctor --fix-uuid did not explain its non-zero exit status"
 
    if [ "`grep -c '^dup;' "${directory}/.mulle/etc/sourcetree/config"`" -ne 2 ]
    then
@@ -846,6 +855,9 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       'sharedother;git;;abababab-3333-3333-3333-333333333333;file:///repos/sharedother;;;;'
 
    output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the duplicate could not be fixed"
 
    expect_match 'Duplicate UUID "abababab-3333-3333-3333-333333333333"' "${output}" \
       "doctor did not report the duplicate UUID that spans a dependency"
@@ -877,6 +889,9 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       >> "${directory}/.mulle/etc/sourcetree/config" || fail "could not add the identical nodelines"
 
    output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the identical duplicate could not be fixed"
 
    expect_match 'Duplicate UUID "cdcdcdcd-4444-4444-4444-444444444444"' "${output}" \
       "doctor did not report the identical duplicate nodeline"
@@ -890,10 +905,65 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       fail "doctor --fix-uuid removed an identical duplicate nodeline"
    fi
 
+   #
+   # Scenario 16: when --fix-uuid fixes everything, the exit status is 0.
+   #
+   log_verbose "Scenario 16: a successful --fix-uuid returns 0"
+
+   r_make_tmp_directory || exit 1
+   clean_directory="${RVAL}"
+   clean_directory="${clean_directory:-/tmp/build-clean}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${clean_directory}" \
+                    --project-name "CleanFixTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the clean fix project failed"
+
+   clean_stash="${clean_directory}/stash"
+
+   (
+      cd "${clean_directory}" &&
+      mulle-sourcetree -s add --nodetype git --address alpha "file:///repos/alpha" &&
+      mulle-sourcetree -s add --nodetype git --address beta "file:///repos/beta"
+   ) || fail "dependency add alpha/beta failed"
+
+   write_stash_config "${clean_stash}" "alpha" '# alpha has no dependencies'
+   write_stash_config "${clean_stash}" "beta" '# beta has no dependencies'
+
+   clean_config="${clean_directory}/.mulle/etc/sourcetree/config"
+
+   uuid="`awk -F';' '$1 == "alpha" { print $4 }' "${clean_config}"`"
+
+   awk -F';' -v OFS=';' -v u="${uuid}" \
+      '$1 == "beta" { $4 = u } { print }' "${clean_config}" > "${clean_config}.tmp" \
+   && mv "${clean_config}.tmp" "${clean_config}" \
+   || fail "could not make alpha and beta share a UUID"
+
+   output="`( cd "${clean_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor --fix-uuid returned $rc although it fixed everything:
+${output}"
+
+   expect_match 'After fixing:' "${output}" \
+      "doctor --fix-uuid did not report the fixed state"
+   expect_no_match 'Duplicate UUID' "${output#*After fixing:}" \
+      "doctor --fix-uuid did not fix the only issue"
+
+   uuidalpha="`awk -F';' '$1 == "alpha" { print $4 }' "${clean_config}"`"
+   uuidbeta="`awk -F';' '$1 == "beta" { print $4 }' "${clean_config}"`"
+
+   [ "${uuidalpha}" != "${uuidbeta}" ] \
+      || fail "doctor --fix-uuid did not give alpha and beta different UUIDs"
+
    log_info "----- ALL PASSED -----"
    cd /
    chmod -R u+w "${directory}" 2>/dev/null
    rmdir_safer "${directory}"
+   chmod -R u+w "${clean_directory}" 2>/dev/null
+   rmdir_safer "${clean_directory}"
 }
 
 

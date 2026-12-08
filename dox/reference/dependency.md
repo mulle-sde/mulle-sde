@@ -397,7 +397,8 @@ Options:
 - `--fix-uuid`: give duplicate UUIDs in the local sourcetree a fresh UUID
   (via `mulle-sourcetree reuuid`, which keeps comments and node order), then
   report what is left. A duplicate that involves the sourcetree of a
-  dependency is reported but never touched
+  dependency is reported but never touched. A fix run that leaves issues
+  behind exits non-zero, so a caller cannot mistake it for success
 - `--no-fetch`: do not fetch missing dependencies (the diagnosis may then be
   incomplete)
 - `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
