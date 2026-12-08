@@ -836,11 +836,11 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       "doctor --fix-uuid still reports the fixed duplicate UUID"
 
    #
-   # Scenario 14: a duplicate UUID that involves the sourcetree of a
-   # dependency must never be fixed, because --fix-uuid only touches the local
-   # sourcetree.
+   # Scenario 14: a duplicate UUID that also involves the sourcetree of a
+   # dependency. --fix-uuid fixes the local node and never touches the
+   # dependency.
    #
-   log_verbose "Scenario 14: do not fix outside the local sourcetree"
+   log_verbose "Scenario 14: fix the local side of a duplicate that spans a dependency"
 
    (
       cd "${directory}" &&
@@ -857,17 +857,23 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
    output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
    rc=$?
 
-   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the duplicate could not be fixed"
+   #
+   # The duplicate direct entry from scenario 13 still keeps the exit status
+   # non-zero.
+   #
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the duplicate direct entry remains"
 
    expect_match 'Duplicate UUID "abababab-3333-3333-3333-333333333333"' "${output}" \
       "doctor did not report the duplicate UUID that spans a dependency"
-   expect_match 'Not fixed: the nodelines live outside the local sourcetree.' "${output}" \
-      "doctor --fix-uuid did not say that it cannot fix outside the local sourcetree"
+   expect_match 'Fixing: giving "sharedlocal" a fresh UUID.' "${output}" \
+      "doctor --fix-uuid did not fix the local nodeline"
+   expect_no_match 'Not fixed: the nodelines live outside the local sourcetree.' "${output}" \
+      "doctor --fix-uuid refused to fix the local side of the duplicate"
 
-   if ! grep -q '^sharedlocal;git;;abababab-3333-3333-3333-333333333333;' \
+   if grep -q '^sharedlocal;git;;abababab-3333-3333-3333-333333333333;' \
                "${directory}/.mulle/etc/sourcetree/config"
    then
-      fail "doctor --fix-uuid changed a node although the duplicate spans a dependency"
+      fail "doctor --fix-uuid did not give the local nodeline a fresh UUID"
    fi
 
    if ! grep -q '^sharedother;git;;abababab-3333-3333-3333-333333333333;' \
@@ -875,6 +881,11 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
    then
       fail "doctor --fix-uuid modified the sourcetree of a dependency"
    fi
+
+   fixed="${output#*After fixing:}"
+
+   expect_no_match 'Duplicate UUID "abababab-3333-3333-3333-333333333333"' "${fixed}" \
+      "doctor --fix-uuid still reports the duplicate after fixing the local node"
 
    #
    # Scenario 15: the very same nodeline is listed twice in the local
@@ -1004,15 +1015,197 @@ ${output}"
    expect_match 'copied (from "carrier")' "${output}" \
       "doctor did not name the dependency nodeline of the copied config"
 
+   copied_uuid="`awk -F';' '$1 == "copied" { print $4 }' "${copied_config}"`"
+
    output="`( cd "${copied_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
    rc=$?
 
-   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the copied duplicate is outside the local sourcetree"
-   expect_match 'Not fixed: the nodelines live outside the local sourcetree.' "${output}" \
-      "doctor --fix-uuid did not refuse to fix the copied duplicate"
+   #
+   # The duplicate UUID is fixed, but the direct "copied" entry is also
+   # inherited from "carrier", so the run still reports a superfluous direct
+   # dependency and exits non-zero.
+   #
+   [ $rc -ne 0 ] || fail "doctor --fix-uuid returned 0 although the superfluous direct entry remains"
+
+   expect_match 'Fixing: giving "copied" a fresh UUID.' "${output}" \
+      "doctor --fix-uuid did not fix the local nodeline"
+   expect_match 'Duplicate UUID' "${output}" \
+      "doctor --fix-uuid did not report the duplicate UUID"
+
+   fixed="`awk -F';' '$1 == "copied" { print $4 }' "${copied_config}"`"
+
+   [ "${fixed}" != "${copied_uuid}" ] \
+      || fail "doctor --fix-uuid did not give the local nodeline a fresh UUID"
+
+   if ! grep -q "^copied;git;;${copied_uuid};" \
+               "${copied_stash}/carrier/.mulle/etc/sourcetree/config"
+   then
+      fail "doctor --fix-uuid modified the sourcetree of a dependency"
+   fi
 
    chmod -R u+w "${copied_directory}" 2>/dev/null
    rmdir_safer "${copied_directory}"
+
+   #
+   # Scenario 18: both nodelines live in dependency sourcetrees. The project
+   # cannot fix that, so the doctor warns instead of treating it as an issue.
+   #
+   log_verbose "Scenario 18: duplicate UUIDs outside the local sourcetree are only a warning"
+
+   r_make_tmp_directory || exit 1
+   external_directory="${RVAL}"
+   external_directory="${external_directory:-/tmp/build-external}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${external_directory}" \
+                    --project-name "ExternalUuidTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the external UUID project failed"
+
+   external_stash="${external_directory}/stash"
+
+   (
+      cd "${external_directory}" &&
+      mulle-sourcetree -s add --nodetype git --address depa "file:///repos/depa" &&
+      mulle-sourcetree -s add --nodetype git --address depb "file:///repos/depb"
+   ) || fail "dependency add depa/depb failed"
+
+   write_stash_config "${external_stash}" "depa" \
+      'shareduuid;git;;bbbbbbbb-5555-5555-5555-555555555555;file:///repos/shareduuid;;;;'
+   write_stash_config "${external_stash}" "depb" \
+      'shareduuid;git;;bbbbbbbb-5555-5555-5555-555555555555;file:///repos/shareduuid;;;;'
+
+   #
+   # The shared node is fetched, so it must not show up as unfetched.
+   #
+   mkdir_if_missing "${external_stash}/shareduuid" || exit 1
+
+   external_config="${external_directory}/.mulle/etc/sourcetree/config"
+   external_before="`cat "${external_config}"`"
+
+   output="`( cd "${external_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor returned non-zero for a duplicate UUID that only lives in dependencies"
+
+   expect_match 'Duplicate UUID "bbbbbbbb-5555-5555-5555-555555555555" in dependency sourcetrees:' "${output}" \
+      "doctor did not warn about the duplicate UUID in the dependencies"
+   expect_match 'shareduuid (from "depa")' "${output}" \
+      "doctor did not name the first dependency nodeline"
+   expect_match 'shareduuid (from "depb")' "${output}" \
+      "doctor did not name the second dependency nodeline"
+   expect_match 'so there is nothing to fix here.' "${output}" \
+      "doctor did not say that the project cannot fix it"
+   expect_match 'No issues found in this project.' "${output}" \
+      "doctor presented the dependency duplicate as a local issue"
+   expect_match 'Note: 1 duplicate UUID(s) in dependency sourcetrees,' "${output}" \
+      "doctor did not summarize the dependency duplicate"
+
+   output="`( cd "${external_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor --fix-uuid returned non-zero for a duplicate UUID outside the local sourcetree"
+   expect_no_match 'Fixing the local sourcetree:' "${output}" \
+      "doctor --fix-uuid tried to fix a dependency's duplicate UUID"
+   expect_no_match 'Not fixed:' "${output}" \
+      "doctor --fix-uuid presented the dependency duplicate as a local problem"
+
+   [ "${external_before}" = "`cat "${external_config}"`" ] \
+      || fail "doctor --fix-uuid changed the local sourcetree"
+
+   if ! grep -q '^shareduuid;git;;bbbbbbbb-5555-5555-5555-555555555555;' \
+               "${external_stash}/depa/.mulle/etc/sourcetree/config"
+   then
+      fail "doctor --fix-uuid modified the sourcetree of a dependency"
+   fi
+
+   chmod -R u+w "${external_directory}" 2>/dev/null
+   rmdir_safer "${external_directory}"
+
+   #
+   # Scenario 19: the published copy of a node in a dependency (the same
+   # address and UUID in its etc and share config, but a stale tag) is not a
+   # duplicate. A node that is listed twice in the same config file still is.
+   #
+   log_verbose "Scenario 19: published copies and real duplicates in a dependency"
+
+   r_make_tmp_directory || exit 1
+   published_directory="${RVAL}"
+   published_directory="${published_directory:-/tmp/build-published}"
+
+   run_mulle_sde -s init --no-post-init \
+                    -d "${published_directory}" \
+                    --project-name "PublishedUuidTest" \
+                    --style mulle/wild \
+                    none \
+   || fail "init of the published UUID project failed"
+
+   published_stash="${published_directory}/stash"
+
+   (
+      cd "${published_directory}" &&
+      mulle-sourcetree -s add --nodetype git --address publisher "file:///repos/publisher"
+   ) || fail "dependency add publisher failed"
+
+   mkdir_if_missing "${published_stash}/publisher/.mulle/etc/sourcetree" || exit 1
+   mkdir_if_missing "${published_stash}/publisher/.mulle/share/sourcetree" || exit 1
+   mkdir_if_missing "${published_stash}/pubnode" || exit 1
+
+   printf '%s\n' \
+      'pubnode;tar;;dddddddd-7777-7777-7777-777777777777;${PUBNODE_URL:-https://github.com/Org/pubnode/archive/${MULLE_TAG}.tar.gz};${PUBNODE_BRANCH};${PUBNODE_TAG:-latest-0.1};;' \
+      > "${published_stash}/publisher/.mulle/etc/sourcetree/config" || fail "could not write the etc config"
+
+   printf '%s\n' \
+      'pubnode;tar;;dddddddd-7777-7777-7777-777777777777;${PUBNODE_URL:-https://github.com/Org/pubnode/archive/${MULLE_TAG}.tar.gz};${PUBNODE_BRANCH};${PUBNODE_TAG:-latest};;' \
+      > "${published_stash}/publisher/.mulle/share/sourcetree/config" || fail "could not write the share config"
+
+   published_config="${published_directory}/.mulle/etc/sourcetree/config"
+
+   output="`( cd "${published_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor reported the published copy of a dependency node as an issue:
+${output}"
+
+   expect_no_match 'Duplicate UUID "dddddddd-7777-7777-7777-777777777777"' "${output}" \
+      "doctor reported the published copy of a dependency node as a duplicate UUID"
+   expect_match 'No issues found.' "${output}" \
+      "doctor did not give the published-copy project a clean bill of health"
+
+   #
+   # Now list the node twice in the same config file. That is a real duplicate.
+   #
+   printf '%s\n' \
+      'pubnode;tar;;dddddddd-7777-7777-7777-777777777777;${PUBNODE_URL:-https://github.com/Org/pubnode/archive/${MULLE_TAG}.tar.gz};${PUBNODE_BRANCH};${PUBNODE_TAG:-latest-0.1};;' \
+      >> "${published_stash}/publisher/.mulle/etc/sourcetree/config" || fail "could not duplicate the node"
+
+   published_before="`cat "${published_config}"`"
+
+   output="`( cd "${published_directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+   rc=$?
+
+   [ $rc -eq 0 ] || fail "doctor --fix-uuid returned non-zero for a duplicate inside a dependency:
+${output}"
+
+   expect_match 'Duplicate UUID "dddddddd-7777-7777-7777-777777777777" in dependency sourcetrees:' "${output}" \
+      "doctor did not report the duplicate inside the dependency"
+   expect_match 'The same nodeline is listed more than once in the' "${output}" \
+      "doctor did not explain the same-node duplicate"
+   expect_match 'sourcetree of "publisher"' "${output}" \
+      "doctor did not name the dependency that declares the duplicate"
+   expect_match '.mulle/etc/sourcetree/config' "${output}" \
+      "doctor did not name the config file of the duplicate"
+   expect_match 'there is nothing to fix here.' "${output}" \
+      "doctor did not say that the project cannot fix the duplicate"
+   expect_no_match 'Fixing' "${output}" \
+      "doctor --fix-uuid tried to fix a duplicate inside a dependency"
+
+   [ "${published_before}" = "`cat "${published_config}"`" ] \
+      || fail "doctor --fix-uuid changed the local sourcetree"
+
+   chmod -R u+w "${published_directory}" 2>/dev/null
+   rmdir_safer "${published_directory}"
 
    log_info "----- ALL PASSED -----"
    cd /

@@ -4076,6 +4076,7 @@ sde::dependency::doctor_main()
          self_count = 0
          unfetched_count = 0
          squatted_count = 0
+         external_count = 0
          ds_count = 0
          uuid_count = 0
       }
@@ -4194,6 +4195,68 @@ sde::dependency::doctor_main()
          if (owner == "" || owner == ".")
             return "the project"
          return "\"" owner "\""
+      }
+
+      #
+      # Name a config file relative to its datasource, so a report can point
+      # at the file when two nodelines of one sourcetree share a UUID.
+      #
+      function doctor_config_relative(base, file) {
+         if (base != "." && substr(file, 1, length(base) + 1) == base "/")
+            return substr(file, length(base) + 2)
+         return file
+      }
+
+      #
+      # Print the occurrences of one duplicated UUID (the "occ" array was
+      # filled by the caller) and return 1 if all of them are identical.
+      #
+      function doctor_print_uuid_occurrences(uuid, n_occ,   k, i, address, same_base, same_address, identical) {
+         address = doctor_nodeline_address(uuid_line[uuid, occ[1]])
+         same_base = 1
+         same_address = 1
+         identical = 1
+
+         for (k = 2; k <= n_occ; k++) {
+            i = occ[k]
+            if (uuid_line[uuid, i] != uuid_line[uuid, occ[1]])
+               identical = 0
+            if (uuid_base[uuid, i] != uuid_base[uuid, occ[1]])
+               same_base = 0
+            if (doctor_nodeline_address(uuid_line[uuid, i]) != address)
+               same_address = 0
+         }
+
+         if (same_base && same_address) {
+            #
+            # One node is defined more than once in the same sourcetree. The
+            # etc and share copies are collapsed before this, so this is a
+            # real duplicate inside one config file.
+            #
+            if (identical)
+               print "   The same nodeline is listed more than once in the"
+            else
+               print "   The same node is defined more than once in the"
+            print "   sourcetree of " doctor_declared_in(uuid_base[uuid, occ[1]]) ":"
+            for (k = 1; k <= n_occ; k++) {
+               i = occ[k]
+               print "      " address " (in " doctor_config_relative(uuid_base[uuid, i], uuid_file[uuid, i]) ")"
+            }
+         } else {
+            print "   A UUID identifies one nodeline and must be unique, but this"
+            if (same_base)
+               print "   one is used by more than one nodeline:"
+            else
+               print "   one is used in more than one sourcetree:"
+            for (k = 1; k <= n_occ; k++) {
+               i = occ[k]
+               print "      " doctor_nodeline_address(uuid_line[uuid, i]) " (from " doctor_declared_in(uuid_base[uuid, i]) ")"
+            }
+            if (identical)
+               print "   The nodelines are identical, so a sourcetree config was copied."
+         }
+
+         return identical
       }
 
       #
@@ -4387,6 +4450,7 @@ sde::dependency::doctor_main()
                   uuid_line[uuid, k] = line
                   uuid_base[uuid, k] = base
                   uuid_file[uuid, k] = file
+                  uuid_address[uuid, k] = fields[1]
                }
                close(file)
             }
@@ -4644,86 +4708,98 @@ sde::dependency::doctor_main()
             uuid = uuid_uuids[u]
 
             #
-            # Collapse the published copy of a nodeline (the same line in the
-            # "etc" and the "share" config of one datasource). A nodeline that
-            # is listed twice in the *same* file stays, because that is a real
-            # duplicate.
+            # Collapse the published copy of a nodeline (the same node in the
+            # "etc" and the "share" config of one datasource). The lines may
+            # differ, because the share config is the published snapshot and
+            # the etc config may have been updated since; the UUID is still
+            # shared on purpose. A nodeline that is listed twice in the *same*
+            # file stays, because that is a real duplicate.
             #
-            split("", seen_line)
-            split("", seen_file)
+            split("", seen_key)
+            split("", seen_key_file)
             n_occ = 0
 
             for (k = 1; k <= uuid_occ_count[uuid]; k++) {
-               key = uuid_base[uuid, k] "|" uuid_line[uuid, k]
-               if (key in seen_line) {
-                  if (uuid_file[uuid, k] != seen_file[key])
+               key = uuid_base[uuid, k] "|" uuid_address[uuid, k]
+               fkey = key "|" uuid_file[uuid, k]
+               if (!(fkey in seen_key_file)) {
+                  if (key in seen_key) {
+                     #
+                     # The published copy in another config of the same
+                     # datasource: keep the one from "etc", drop this one.
+                     #
+                     seen_key_file[fkey] = 1
                      continue
-               } else {
-                  seen_line[key] = 1
-                  seen_file[key] = uuid_file[uuid, k]
+                  }
+                  seen_key[key] = 1
                }
+               seen_key_file[fkey] = 1
                occ[++n_occ] = k
             }
 
             if (n_occ < 2)
                continue
 
+            identical = 1
+            all_same_base = 1
+            same_address = 1
+            local_count = 0
+            for (k = 1; k <= n_occ; k++) {
+               i = occ[k]
+               if (uuid_line[uuid, i] != uuid_line[uuid, occ[1]])
+                  identical = 0
+               if (uuid_base[uuid, i] != uuid_base[uuid, occ[1]])
+                  all_same_base = 0
+               if (uuid_address[uuid, i] != uuid_address[uuid, occ[1]])
+                  same_address = 0
+               if (doctor_config_base_is_local(uuid_base[uuid, i]))
+                  local_count++
+            }
+
+            #
+            # When every nodeline lives in the sourcetree of a dependency,
+            # this project cannot fix anything. Warn, but do not count it as
+            # a problem of this project.
+            #
+            if (local_count == 0) {
+               external_count++
+               print ""
+               print "Duplicate UUID \"" uuid "\" in dependency sourcetrees:"
+               doctor_print_uuid_occurrences(uuid, n_occ)
+               print "   This is a property of those dependencies, not of this project,"
+               print "   so there is nothing to fix here."
+               continue
+            }
+
             issue_count++
             print ""
             print "Duplicate UUID \"" uuid "\":"
-
-            identical = 1
-            all_same_base = 1
-            for (k = 2; k <= n_occ; k++) {
-               if (uuid_line[uuid, occ[k]] != uuid_line[uuid, occ[1]])
-                  identical = 0
-               if (uuid_base[uuid, occ[k]] != uuid_base[uuid, occ[1]])
-                  all_same_base = 0
-            }
-
-            if (identical && all_same_base) {
-               print "   The same nodeline is listed more than once in the"
-               print "   sourcetree of " doctor_declared_in(uuid_base[uuid, occ[1]]) ":"
-               print "      " doctor_nodeline_address(uuid_line[uuid, occ[1]])
-            } else {
-               print "   A UUID identifies one nodeline and must be unique, but this"
-               if (all_same_base)
-                  print "   one is used by more than one nodeline:"
-               else
-                  print "   one is used in more than one sourcetree:"
-               for (k = 1; k <= n_occ; k++) {
-                  i = occ[k]
-                  print "      " doctor_nodeline_address(uuid_line[uuid, i]) " (from " doctor_declared_in(uuid_base[uuid, i]) ")"
-               }
-               if (identical)
-                  print "   The nodelines are identical, so a sourcetree config was copied."
-            }
+            doctor_print_uuid_occurrences(uuid, n_occ)
             print "   Commands like `mulle-sourcetree remove` and the merge of share"
             print "   and etc configurations then act on the wrong node."
 
             #
-            # A fix only ever touches the local sourcetree. A duplicate that
-            # involves the sourcetree of a dependency is reported, but never
-            # touched.
+            # A fix only ever touches the local sourcetree. Give each local
+            # nodeline that takes part in the collision a fresh UUID, which
+            # resolves the collision even when a dependency keeps its copy.
             #
             if (fix && fixfile != "") {
-               any_foreign = 0
-               for (k = 1; k <= n_occ; k++)
-                  if (!doctor_config_base_is_local(uuid_base[uuid, occ[k]]))
-                     any_foreign = 1
-
-               if (any_foreign) {
-                  print "   Not fixed: the nodelines live outside the local sourcetree."
-               } else if (identical) {
+               if (all_same_base && same_address) {
                   #
                   # `mulle-sourcetree remove` deletes every nodeline with that
-                  # address, so removing "one" of them is not possible. Leave
-                  # this to the user, who has to decide which entry to keep.
+                  # address, and `reuuid <address>` cannot tell two nodelines
+                  # of the same address apart. Leave this to the user, who has
+                  # to decide which entry to keep.
                   #
                   print "   Not fixed: remove the unwanted entry by hand and add it again."
                } else {
-                  print "   Fixing: giving \"" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\" a fresh UUID."
-                  print "reuuid\t" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\tgive \"" doctor_nodeline_address(uuid_line[uuid, occ[1]]) "\" a fresh UUID" > fixfile
+                  for (k = 1; k <= n_occ; k++) {
+                     i = occ[k]
+                     if (!doctor_config_base_is_local(uuid_base[uuid, i]))
+                        continue
+                     print "   Fixing: giving \"" doctor_nodeline_address(uuid_line[uuid, i]) "\" a fresh UUID."
+                     print "reuuid\t" doctor_nodeline_address(uuid_line[uuid, i]) "\tgive \"" doctor_nodeline_address(uuid_line[uuid, i]) "\" a fresh UUID" > fixfile
+                  }
                }
             } else {
                print "   Give the node a fresh UUID with"
@@ -4746,15 +4822,24 @@ sde::dependency::doctor_main()
             print "   otherwise this diagnosis is not authoritative."
          }
 
+         if (issue_count > 0 || unfetched_count > 0 || external_count > 0)
+            print ""
+
          if (issue_count == 0 && unfetched_count == 0) {
-            print ""
-            print "No issues found."
+            if (external_count > 0)
+               print "No issues found in this project."
+            else
+               print "No issues found."
          } else {
-            print ""
             if (issue_count > 0)
                print "Found " issue_count " issue(s)."
             if (unfetched_count > 0)
                print "The diagnosis is incomplete: " unfetched_count " dependency(ies) could not be fetched."
+         }
+
+         if (external_count > 0) {
+            print "Note: " external_count " duplicate UUID(s) in dependency sourcetrees,"
+            print "which this project cannot fix."
          }
 
          if (issue_count > 0 || unfetched_count > 0)

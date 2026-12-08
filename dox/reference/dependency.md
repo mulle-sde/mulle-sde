@@ -336,10 +336,14 @@ still visited once per definition, which is what the conflict check needs:
   `share` configurations act on the wrong node. The doctor reads the nodelines
   of every sourcetree it walked and reports a UUID that is used by more than
   one nodeline, naming both declarations and the sourcetrees they come from.
-  The same nodeline in the `etc` and the `share` config of the same project is
-  the normal published copy and is not reported. Fix one of the nodes with
+  The same node in the `etc` and the `share` config of the same project is the
+  normal published copy and is not reported, even when the `share` config still
+  carries the tag of the last release. Fix one of the nodes with
   `mulle-sourcetree reuuid <node>` in the sourcetree that the report names,
-  then reset the database.
+  then reset the database. A UUID that is only duplicated inside the
+  sourcetrees of dependencies is a property of those dependencies: it is
+  reported as a warning, not as an issue of this project, and the exit status
+  is not affected, because this project cannot fix it.
 - **Amalgamation ordering**: two nodes provide the same library (same
   basename), and one of them is marked `no-share-shirk` (an amalgamation).
   The `no-share-shirk` entry must come first, so that it can squat the shared
@@ -397,9 +401,11 @@ Options:
 - `--strict`: exit with a non-zero status if any issue is found
 - `--fix-uuid`: give duplicate UUIDs in the local sourcetree a fresh UUID
   (via `mulle-sourcetree reuuid`, which keeps comments and node order), then
-  report what is left. A duplicate that involves the sourcetree of a
-  dependency is reported but never touched. A fix run that leaves issues
-  behind exits non-zero, so a caller cannot mistake it for success
+  report what is left. A duplicate that also involves the sourcetree of a
+  dependency only fixes the local side; the dependency is never touched. A
+  duplicate that exists only in dependency sourcetrees is not an issue of
+  this project and is not fixed. A fix run that leaves issues behind exits
+  non-zero, so a caller cannot mistake it for success
 - `--no-fetch`: do not fetch missing dependencies (the diagnosis may then be
   incomplete)
 - `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
