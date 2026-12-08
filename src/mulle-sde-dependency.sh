@@ -3203,23 +3203,27 @@ Usage:
    If dependencies could not be fetched, the doctor says so and does not
    claim a clean bill of health, because the diagnosis would be incomplete.
 
-   The doctor is read-only with respect to the sourcetree. It never changes
-   the sourcetree itself, only the fetched dependency stash.
+   The doctor is read-only with respect to the sourcetree, unless a fix
+   option is given. The fix options only ever touch the local sourcetree,
+   never the sourcetrees of dependencies.
 
 Options:
-   --strict    : exit with a non-zero status if any issue is found
-   --no-fetch  : do not fetch missing dependencies (the diagnosis may then
-                 be incomplete)
-   --no-tips   : do not print the tips (tips only appear in vibecoding mode
-                 and only when issues were found)
-   --no-uuid   : do not print UUIDs in the report
-   -h          : show this help
+   --strict      : exit with a non-zero status if any issue is found
+   --fix-uuid    : give duplicate UUIDs in the local sourcetree a fresh UUID,
+                   then report what is left
+   --no-fetch    : do not fetch missing dependencies (the diagnosis may then
+                   be incomplete)
+   --no-tips     : do not print the tips (tips only appear in vibecoding mode
+                   and only when issues were found)
+   --no-uuid     : do not print UUIDs in the report
+   -h            : show this help
 
    Anything after -- is passed to \`mulle-sourcetree walk\`.
 
 Examples:
    ${MULLE_USAGE_NAME} dependency doctor
    ${MULLE_USAGE_NAME} dependency doctor --strict
+   ${MULLE_USAGE_NAME} dependency doctor --fix-uuid
    ${MULLE_USAGE_NAME} dependency doctor --no-fetch
    ${MULLE_USAGE_NAME} dependency doctor -- --configuration Release
 EOF
@@ -3471,11 +3475,62 @@ sde::dependency::has_unfetched_dependencies()
 }
 
 
+#
+#   Apply the fix directives that the analysis wrote, one per line, as
+#   "<command><TAB><argument><TAB><description>". Only the local sourcetree is
+#   ever touched: the analysis emits no directive for a nodeline that lives in
+#   the sourcetree of a dependency.
+#
+sde::dependency::doctor_fix()
+{
+   log_entry "sde::dependency::doctor_fix" "$@"
+
+   local fixfile="$1"
+
+   local command
+   local argument
+   local description
+   local rc
+
+   rc=0
+
+   while IFS="	" read -r command argument description
+   do
+      case "${command}" in
+         remove|reuuid)
+            printf '   %s\n' "${description}"
+
+            if ! exekutor "${MULLE_SOURCETREE:-mulle-sourcetree}" \
+                           --virtual-root \
+                           ${MULLE_TECHNICAL_FLAGS} \
+                           "${command}" "${argument}"
+            then
+               log_warning "Could not ${command} \"${argument}\""
+               rc=1
+            fi
+         ;;
+
+         "")
+            # empty line
+         ;;
+
+         *)
+            log_warning "Unknown fix command \"${command}\""
+            rc=1
+         ;;
+      esac
+   done < "${fixfile}"
+
+   return $rc
+}
+
+
 sde::dependency::doctor_main()
 {
    log_entry "sde::dependency::doctor_main" "$@"
 
    local OPTION_FETCH='YES'
+   local OPTION_FIX_UUID='NO'
    local OPTION_NO_TIPS='NO'
    local OPTION_NO_UUID='NO'
    local OPTION_STRICT='NO'
@@ -3490,6 +3545,10 @@ sde::dependency::doctor_main()
 
          --strict)
             OPTION_STRICT='YES'
+         ;;
+
+         --fix-uuid)
+            OPTION_FIX_UUID='YES'
          ;;
 
          --no-fetch)
@@ -3618,11 +3677,43 @@ sde::dependency::doctor_main()
 
    platforms="${MULLE_SOURCETREE_PLATFORMS:-${MULLE_CRAFT_PLATFORMS}}"
 
-   analysis="$(awk -F '\t' \
-      -v show_uuid="${show_uuid}" \
-      -v uname="${MULLE_UNAME}" \
-      -v platforms="${platforms}" \
-      "$(sde::dependency::doctor_awk_marks_functions)"'
+   local fixed
+   local fixfile
+   local fix
+   local fix_round
+
+   fixed='NO'
+   fixfile=""
+   fix='0'
+   fix_round=0
+
+   if [ "${OPTION_FIX_UUID}" = 'YES' ]
+   then
+      r_make_tmp_file "mulle-sde-dependency-doctor-fix" || return 1
+      fixfile="${RVAL}"
+      fix='1'
+   fi
+
+   #
+   # Analyse, fix what the local sourcetree allows, and analyse again. Only
+   # the first analysis is printed as the diagnosis, the last one shows what is
+   # left after fixing. Fixing converges in one round for the usual case; the
+   # round limit only guards against a pathological config.
+   #
+   while :
+   do
+      if [ ! -z "${fixfile}" ]
+      then
+         : > "${fixfile}"
+      fi
+
+      analysis="$(awk -F '\t' \
+         -v show_uuid="${show_uuid}" \
+         -v fix="${fix}" \
+         -v fixfile="${fixfile}" \
+         -v uname="${MULLE_UNAME}" \
+         -v platforms="${platforms}" \
+         "$(sde::dependency::doctor_awk_marks_functions)"'
       BEGIN {
          FS = "\t"
          issue_count = 0
@@ -3724,6 +3815,15 @@ sde::dependency::doctor_main()
          if (base == "" || base == "/")
             base = "."
          return base
+      }
+
+      #
+      # The local sourcetree is the one of the project itself, which the walk
+      # reports as "/" (the config base therefore is "."). Everything else is
+      # a dependency, whose sourcetree a fix option must never modify.
+      #
+      function doctor_config_base_is_local(base) {
+         return base == "."
       }
 
       function doctor_nodeline_address(line,   n, fields) {
@@ -4195,7 +4295,10 @@ sde::dependency::doctor_main()
                print "      " doctor_nodeline_address(uuid_first[uuid])
             } else {
                print "   A UUID identifies one nodeline and must be unique, but this"
-               print "   one is used in more than one sourcetree:"
+               if (uuid_first_base[uuid] == uuid_other_base[uuid])
+                  print "   one is used by more than one nodeline:"
+               else
+                  print "   one is used in more than one sourcetree:"
                print "      " doctor_nodeline_address(uuid_first[uuid]) " (from " doctor_declared_in(uuid_first_base[uuid]) ")"
                print "      " doctor_nodeline_address(uuid_other[uuid]) " (from " doctor_declared_in(uuid_other_base[uuid]) ")"
                if (uuid_other[uuid] == uuid_first[uuid])
@@ -4203,9 +4306,32 @@ sde::dependency::doctor_main()
             }
             print "   Commands like `mulle-sourcetree remove` and the merge of share"
             print "   and etc configurations then act on the wrong node."
-            print "   Give the node a fresh UUID with"
-            print "      mulle-sourcetree reuuid <node>"
-            print "   and reset the database afterwards."
+
+            #
+            # A fix only ever touches the local sourcetree. A duplicate that
+            # involves the sourcetree of a dependency is reported, but never
+            # touched.
+            #
+            if (fix && fixfile != "") {
+               if (!doctor_config_base_is_local(uuid_first_base[uuid]) ||
+                   !doctor_config_base_is_local(uuid_other_base[uuid])) {
+                  print "   Not fixed: the nodelines live outside the local sourcetree."
+               } else if (uuid_other[uuid] == uuid_first[uuid]) {
+                  #
+                  # `mulle-sourcetree remove` deletes every nodeline with that
+                  # address, so removing "one" of them is not possible. Leave
+                  # this to the user, who has to decide which entry to keep.
+                  #
+                  print "   Not fixed: remove the unwanted entry by hand and add it again."
+               } else {
+                  print "   Fixing: giving \"" doctor_nodeline_address(uuid_first[uuid]) "\" a fresh UUID."
+                  print "reuuid\t" doctor_nodeline_address(uuid_first[uuid]) "\tgive \"" doctor_nodeline_address(uuid_first[uuid]) "\" a fresh UUID" > fixfile
+               }
+            } else {
+               print "   Give the node a fresh UUID with"
+               print "      mulle-sourcetree reuuid <node>"
+               print "   and reset the database afterwards."
+            }
          }
 
          if (unfetched_count > 0) {
@@ -4238,11 +4364,76 @@ sde::dependency::doctor_main()
          exit 0
       }
    ' "${tmpfile}")"
-   rc=$?
+      rc=$?
+
+      #
+      # Only the diagnosis is printed. The fixed state is printed below.
+      #
+      if [ "${fix_round}" -eq 0 ]
+      then
+         printf '%s\n' "${analysis}"
+      fi
+
+      if [ "${fix}" != '1' -o -z "${fixfile}" -o ! -s "${fixfile}" ]
+      then
+         break
+      fi
+
+      if [ "${fix_round}" -eq 0 ]
+      then
+         printf '\nFixing the local sourcetree:\n'
+      fi
+
+      fix_round=$(( fix_round + 1 ))
+      fixed='YES'
+
+      sde::dependency::doctor_fix "${fixfile}"
+
+      #
+      # With --dry-run the config does not change, so a second analysis would
+      # only repeat the first. Show the commands and stop.
+      #
+      if [ "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" = 'YES' ]
+      then
+         fix='0'
+         break
+      fi
+
+      if [ "${fix_round}" -ge 5 ]
+      then
+         log_warning "Stopped fixing after ${fix_round} rounds"
+         fix='0'
+      fi
+
+      #
+      # The walk records still carry the old UUIDs and nodelines. Walk again,
+      # so the next analysis sees the fixed sourcetree.
+      #
+      remove_file_if_present "${tmpfile}"
+
+      if ! sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
+      then
+         remove_file_if_present "${tmpfile}"
+         remove_file_if_present "${fixfile}"
+         return 1
+      fi
+   done
 
    remove_file_if_present "${tmpfile}"
 
-   printf '%s\n' "${analysis}"
+   if [ ! -z "${fixfile}" ]
+   then
+      remove_file_if_present "${fixfile}"
+   fi
+
+   if [ "${fixed}" = 'YES' ]
+   then
+      printf '\nAfter fixing:\n%s\n' "${analysis}"
+      if [ "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" != 'YES' ]
+      then
+         printf 'Reset the database afterwards: mulle-sde clean all\n'
+      fi
+   fi
 
    if [ "${OPTION_NO_TIPS}" != 'YES' -a "${MULLE_VIBECODING}" = 'YES' -a $rc -ne 0 ]
    then
@@ -4298,6 +4489,12 @@ Tips:
 ${tips}
 EOF
       fi
+   fi
+
+   if [ "${OPTION_FIX_UUID}" = 'YES' -a $rc -ne 0 ]
+   then
+      printf '\nOnly duplicate UUIDs in the local sourcetree are fixed automatically.\n'
+      printf 'Everything else needs manual review.\n'
    fi
 
    if [ "${OPTION_STRICT}" = 'YES' ]

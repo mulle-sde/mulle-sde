@@ -785,6 +785,111 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
    expect_no_match 'ffffffff-2222-2222-2222-222222222222' "${output}" \
       "doctor reported the published copy of a nodeline as a duplicate UUID"
 
+   #
+   # Scenario 13: --fix-uuid gives one of the two nodelines that share a UUID
+   # a fresh UUID. The duplicate direct entry is a different issue and must be
+   # left alone, because fixing it is what --remove-superfluous will do.
+   #
+   log_verbose "Scenario 13: fix duplicate UUIDs in the local sourcetree"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Fixing the local sourcetree:' "${output}" \
+      "doctor --fix-uuid did not fix anything"
+   expect_match 'After fixing:' "${output}" \
+      "doctor --fix-uuid did not report the fixed state"
+   expect_match 'Reset the database afterwards: mulle-sde clean all' "${output}" \
+      "doctor --fix-uuid did not remind the user to reset the database"
+
+   if [ "`grep -c '^dup;' "${directory}/.mulle/etc/sourcetree/config"`" -ne 2 ]
+   then
+      fail "doctor --fix-uuid changed the duplicate direct entry"
+   fi
+
+   uuidone="`awk -F';' '$1 == "uuidone" { print $4 }' "${directory}/.mulle/etc/sourcetree/config"`"
+   uuidtwo="`awk -F';' '$1 == "uuidtwo" { print $4 }' "${directory}/.mulle/etc/sourcetree/config"`"
+
+   if [ -z "${uuidone}" -o -z "${uuidtwo}" ]
+   then
+      fail "doctor --fix-uuid lost one of the nodelines with the duplicate UUID"
+   fi
+
+   if [ "${uuidone}" = "${uuidtwo}" ]
+   then
+      fail "doctor --fix-uuid did not give one of the duplicate UUIDs a fresh UUID"
+   fi
+
+   fixed="${output#*After fixing:}"
+
+   expect_match 'Duplicate direct dependency "dup"' "${fixed}" \
+      "doctor --fix-uuid should leave the duplicate direct entry alone"
+   expect_no_match 'Duplicate UUID' "${fixed}" \
+      "doctor --fix-uuid still reports the fixed duplicate UUID"
+
+   #
+   # Scenario 14: a duplicate UUID that involves the sourcetree of a
+   # dependency must never be fixed, because --fix-uuid only touches the local
+   # sourcetree.
+   #
+   log_verbose "Scenario 14: do not fix outside the local sourcetree"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address sharing "file:///repos/sharing"
+   ) || fail "dependency add sharing failed"
+
+   printf '%s\n' \
+      'sharedlocal;git;;abababab-3333-3333-3333-333333333333;file:///repos/sharedlocal;;;;' \
+      >> "${directory}/.mulle/etc/sourcetree/config" || fail "could not add the shared local node"
+
+   write_stash_config "${stash_dir}" "sharing" \
+      'sharedother;git;;abababab-3333-3333-3333-333333333333;file:///repos/sharedother;;;;'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Duplicate UUID "abababab-3333-3333-3333-333333333333"' "${output}" \
+      "doctor did not report the duplicate UUID that spans a dependency"
+   expect_match 'Not fixed: the nodelines live outside the local sourcetree.' "${output}" \
+      "doctor --fix-uuid did not say that it cannot fix outside the local sourcetree"
+
+   if ! grep -q '^sharedlocal;git;;abababab-3333-3333-3333-333333333333;' \
+               "${directory}/.mulle/etc/sourcetree/config"
+   then
+      fail "doctor --fix-uuid changed a node although the duplicate spans a dependency"
+   fi
+
+   if ! grep -q '^sharedother;git;;abababab-3333-3333-3333-333333333333;' \
+               "${stash_dir}/sharing/.mulle/etc/sourcetree/config"
+   then
+      fail "doctor --fix-uuid modified the sourcetree of a dependency"
+   fi
+
+   #
+   # Scenario 15: the very same nodeline is listed twice in the local
+   # config. That is reported, but `mulle-sourcetree remove` deletes every
+   # nodeline with that address, so --fix-uuid must leave this to the user.
+   #
+   log_verbose "Scenario 15: do not fix an identical duplicate nodeline"
+
+   printf '%s\n' \
+      'sameline;git;;cdcdcdcd-4444-4444-4444-444444444444;file:///repos/sameline;;;;' \
+      'sameline;git;;cdcdcdcd-4444-4444-4444-444444444444;file:///repos/sameline;;;;' \
+      >> "${directory}/.mulle/etc/sourcetree/config" || fail "could not add the identical nodelines"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --fix-uuid --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Duplicate UUID "cdcdcdcd-4444-4444-4444-444444444444"' "${output}" \
+      "doctor did not report the identical duplicate nodeline"
+   expect_match 'listed more than once' "${output}" \
+      "doctor did not explain the identical duplicate nodeline"
+   expect_match 'Not fixed: remove the unwanted entry by hand and add it again.' "${output}" \
+      "doctor --fix-uuid did not refuse to fix the identical duplicate nodeline"
+
+   if [ "`grep -c '^sameline;' "${directory}/.mulle/etc/sourcetree/config"`" -ne 2 ]
+   then
+      fail "doctor --fix-uuid removed an identical duplicate nodeline"
+   fi
+
    log_info "----- ALL PASSED -----"
    cd /
    chmod -R u+w "${directory}" 2>/dev/null

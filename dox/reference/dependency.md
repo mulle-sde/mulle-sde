@@ -367,8 +367,9 @@ still visited once per definition, which is what the conflict check needs:
 A project without dependencies (or without a sourcetree at all) has nothing
 to fetch and is diagnosed as-is.
 
-The doctor is read-only with respect to the sourcetree. It never changes the
-sourcetree itself, only the fetched dependency stash.
+The doctor is read-only with respect to the sourcetree, unless a fix option
+is given. A fix option only ever changes the local sourcetree, never the
+sourcetree of a dependency, and it reports what is left afterwards.
 
 ```bash
 # Human readable report
@@ -376,6 +377,9 @@ mulle-sde dependency doctor
 
 # Fail in CI when an issue is found
 mulle-sde dependency doctor --strict
+
+# Give duplicate UUIDs in the local sourcetree a fresh UUID
+mulle-sde dependency doctor --fix-uuid
 
 # Do not fetch missing dependencies (may be incomplete)
 mulle-sde dependency doctor --no-fetch
@@ -390,6 +394,10 @@ mulle-sde dependency doctor -- --configuration Release
 Options:
 
 - `--strict`: exit with a non-zero status if any issue is found
+- `--fix-uuid`: give duplicate UUIDs in the local sourcetree a fresh UUID
+  (via `mulle-sourcetree reuuid`, which keeps comments and node order), then
+  report what is left. A duplicate that involves the sourcetree of a
+  dependency is reported but never touched
 - `--no-fetch`: do not fetch missing dependencies (the diagnosis may then be
   incomplete)
 - `--no-tips`: do not print the tips (tips only appear in vibecoding mode and
