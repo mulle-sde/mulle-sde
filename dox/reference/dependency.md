@@ -336,7 +336,9 @@ still visited once per definition, which is what the conflict check needs:
   of every sourcetree it walked and reports a UUID that is used by more than
   one nodeline, naming both declarations and the sourcetrees they come from.
   The same nodeline in the `etc` and the `share` config of the same project is
-  the normal published copy and is not reported.
+  the normal published copy and is not reported. Fix one of the nodes with
+  `mulle-sourcetree reuuid <node>` in the sourcetree that the report names,
+  then reset the database.
 - **Amalgamation ordering**: two nodes provide the same library (same
   basename), and one of them is marked `no-share-shirk` (an amalgamation).
   The `no-share-shirk` entry must come first, so that it can squat the shared

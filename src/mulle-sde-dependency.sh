@@ -4203,7 +4203,9 @@ sde::dependency::doctor_main()
             }
             print "   Commands like `mulle-sourcetree remove` and the merge of share"
             print "   and etc configurations then act on the wrong node."
-            print "   Remove the duplicate and add it again, so that it gets a fresh UUID."
+            print "   Give the node a fresh UUID with"
+            print "      mulle-sourcetree reuuid <node>"
+            print "   and reset the database afterwards."
          }
 
          if (unfetched_count > 0) {
@@ -4254,9 +4256,16 @@ sde::dependency::doctor_main()
       esac
 
       case "${analysis}" in
-         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*|*"Duplicate UUID"*)
+         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*)
             tips="${tips}
    ${C_INFO}mulle-sourcetree remove <uuid>${C_RESET} : remove a dependency"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Duplicate UUID"*)
+            tips="${tips}
+   ${C_INFO}mulle-sourcetree reuuid <node>${C_RESET} : give a node a fresh UUID"
          ;;
       esac
 
