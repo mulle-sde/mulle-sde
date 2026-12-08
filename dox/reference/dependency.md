@@ -306,7 +306,11 @@ mulle-sde dependency add \
 `mulle-sde dependency doctor` walks the complete sourcetree, including the
 sourcetrees of the dependencies, and reports structural problems. When the
 walk finds dependencies that are not fetched yet, it fetches them and walks
-again (see `--no-fetch`), so that the diagnosis is authoritative:
+again (see `--no-fetch`), so that the diagnosis is authoritative. The walk
+deduplicates by node definition, so each definition is visited once, not once
+per path that reaches it. That keeps the doctor as fast as a fetch even on a
+large tree, while a dependency that different parents define differently is
+still visited once per definition, which is what the conflict check needs:
 
 - **Superfluous direct dependencies**: a dependency is listed directly in the
   project, but is also inherited from another dependency. The direct entry is
@@ -326,6 +330,13 @@ again (see `--no-fetch`), so that the diagnosis is authoritative:
   same source, so neither is reported as a conflict.
 - **Duplicate direct dependencies**: the same dependency is listed more than
   once in the project sourcetree.
+- **Duplicate UUIDs**: a UUID identifies exactly one nodeline and must be
+  unique, otherwise `mulle-sourcetree remove` and the merge of the `etc` and
+  `share` configurations act on the wrong node. The doctor reads the nodelines
+  of every sourcetree it walked and reports a UUID that is used by more than
+  one nodeline, naming both declarations and the sourcetrees they come from.
+  The same nodeline in the `etc` and the `share` config of the same project is
+  the normal published copy and is not reported.
 - **Amalgamation ordering**: two nodes provide the same library (same
   basename), and one of them is marked `no-share-shirk` (an amalgamation).
   The `no-share-shirk` entry must come first, so that it can squat the shared
@@ -338,6 +349,18 @@ again (see `--no-fetch`), so that the diagnosis is authoritative:
   is excluded on this platform (for example `dlfcn-win32`, which carries
   `only-platform-mingw,only-platform-windows`, on Linux) is never fetched, so
   it is not reported as unfetched and does not trigger a fetch.
+- **Squatted dependencies**: a `no-share-shirk` amalgamation (for example
+  `MulleWebFoundation` embedding `src/MulleZlib`) squats the share space of a
+  library that another dependency lists on its own (`MulleCurl` listing
+  `MulleZlib`). Sourcetree therefore never fetches or builds the standalone
+  library and it is not a missing dependency either. But the generated build
+  of the consumer only knows what to link from its own sourcetree, so unless
+  the consumer aliases the amalgamation it searches for a standalone library
+  that will never exist: the craft fails at link time. The doctor names the
+  squatted library, the amalgamation that provides it and the declaring
+  parent, and suggests
+  `mulle-sde dependency set <name> aliases <owner>,<name>`. Once the alias is
+  in place the diagnosis is silent.
 
 A project without dependencies (or without a sourcetree at all) has nothing
 to fetch and is diagnosed as-is.

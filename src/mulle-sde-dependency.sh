@@ -3183,13 +3183,22 @@ Usage:
         no-platform-*) is not part of the diagnosis, and a clib URL whose
         @version is already selected by the branch is not a difference.
       * duplicate direct entries
+      * UUIDs that are used by more than one nodeline. A UUID is supposed to
+        be unique, otherwise `mulle-sourcetree remove` and the merge of the
+        share and etc configurations act on the wrong node.
       * duplicate library names where a no-share-shirk amalgamation does not
         come first (it must come first, or the wrong library may be linked)
+      * dependencies that an amalgamation squats. Sourcetree never fetches
+        those, because the amalgamation provides them, but the consumer must
+        alias the amalgamation or its generated build will look for a
+        standalone library that does not exist.
 
    A project without dependencies (or without a sourcetree at all) has
    nothing to fetch and is diagnosed as-is. A dependency that is excluded on
    this platform (such as dlfcn-win32 on Linux) is never fetched, so it is
-   not mistaken for an unfetched dependency.
+   not mistaken for an unfetched dependency. A dependency that is squatted
+   by an amalgamation is not unfetched either: fetching it would not change
+   anything.
 
    If dependencies could not be fetched, the doctor says so and does not
    claim a clean bill of health, because the diagnosis would be incomplete.
@@ -3237,11 +3246,19 @@ sde::dependency::doctor_walk()
    callback='printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" "${WALK_LEVEL}" "${WALK_PARENT}" "${NODE_ADDRESS}" "${NODE_UUID}" "${WALK_DATASOURCE}" "${NODE_FILENAME}" "${NODE_EVALED_NODETYPE:-${NODE_TYPE}}" "${NODE_EVALED_URL:-${NODE_URL}}" "${NODE_EVALED_TAG:-${NODE_TAG}}" "${NODE_EVALED_BRANCH:-${NODE_BRANCH}}" "${NODE_EVALED_FETCHOPTIONS:-${NODE_FETCHOPTIONS}}" "${NODE_MARKS}" "${NODE_RAW_USERINFO}" "$([ -e "${NODE_FILENAME}" ] && echo 1 || echo 0)"'
 
    #
-   # --no-dedupe disables the visited-set, which is what normally stops the
-   # walker from recursing into a sourcetree config that lists its own node.
-   # Without this guard such a self-referential node would be descended into
-   # until the shell function nesting limit is hit. The node is still visited
-   # once, so that the analysis below can report it.
+   # Deduplicate by nodeline, so that each distinct node definition is walked
+   # once. A node that two parents inherit identically is visited once, a node
+   # that they define differently is visited twice (different nodetype, url,
+   # tag, branch or fetchoptions give a different nodeline), which is exactly
+   # what the conflict analysis needs. Walking the same definition once per
+   # path instead (`--no-dedupe`) explodes combinatorially: a few hundred
+   # nodes become tens of thousands of records, and a doctor run that takes a
+   # second drags on for minutes.
+   #
+   # The will-descend guard is still needed: a sourcetree config that lists its
+   # own node would otherwise be descended into until the shell function
+   # nesting limit is hit. The node itself is still visited (and therefore
+   # reported), only the descent into its own subtree is stopped.
    #
    will_descend_callback='sde_dependency_doctor_will_descend() { [ "${_address}" = "${WALK_PARENT}" ] && return 1; return 0; }'
 
@@ -3250,7 +3267,7 @@ sde::dependency::doctor_walk()
       ${MULLE_TECHNICAL_FLAGS} \
       --silent-but-warn \
       walk \
-         --no-dedupe \
+         --dedupe nodeline \
          --pre-order \
          --no-bequeath \
          --walk-config \
@@ -3358,15 +3375,23 @@ EOF
 
 
 #
-#   Return 0 if the walk output in <tmpfile> contains a dependency whose
-#   source is not present. Those are exactly the nodes a fetch could still
-#   provide. A self-referential or `no-dependency` node is ignored, as is a
-#   `none` nodetype, because none of them need a stash. A node that is excluded
-#   on this platform (and therefore never fetched) is ignored too.
+#   Print the dependencies the walk found but could not descend into, one
+#   "address<TAB>parent" line per dependency, deduplicated by address. Those
+#   are exactly the nodes a fetch could still provide. A self-referential or
+#   `no-dependency` node is ignored, as is a `none` nodetype, because none of
+#   them need a stash. A node that is excluded on this platform (and therefore
+#   never fetched) is ignored too.
 #
-sde::dependency::has_unfetched_dependencies()
+#   A dependency whose share space is squatted by a `no-share-shirk`
+#   amalgamation is not missing: sourcetree deliberately never fetches it,
+#   because the amalgamation provides it. Fetching could not change anything,
+#   so it is not reported here.
+#
+#   Returns 0 if there is at least one such dependency, 1 otherwise.
+#
+sde::dependency::unfetched_dependencies()
 {
-   log_entry "sde::dependency::has_unfetched_dependencies" "$@"
+   log_entry "sde::dependency::unfetched_dependencies" "$@"
 
    local tmpfile="$1"
 
@@ -3378,22 +3403,71 @@ sde::dependency::has_unfetched_dependencies()
       -v platforms="${platforms}" \
       "$(sde::dependency::doctor_awk_marks_functions)"'
       {
-         nodetype = $7
-         marks = $12
-         exists = $14
-         if (nodetype == "" || nodetype == "none")
-            next
-         if (marks ~ /(^|,)no-dependency(,|$)/)
-            next
-         if ($3 == $2)
-            next
-         if (exists != "1" && doctor_is_fetchable(marks)) {
-            found = 1
-            exit
-         }
+         n = ++total
+         rec_level[n] = $1
+         rec_parent[n] = $2
+         rec_address[n] = $3
+         rec_nodetype[n] = $7
+         rec_marks[n] = $12
+         rec_exists[n] = $14
+
+         name = $3
+         sub(/.*\//, "", name)
+         rec_name[n] = name
       }
-      END { exit(found ? 0 : 1) }
+
+      END {
+         #
+         # A no-share-shirk node squats the share space that is named after
+         # its basename. Any other node with that name is therefore never
+         # fetched, it is provided by the amalgamation instead.
+         #
+         for (i = 1; i <= total; i++)
+         {
+            if (rec_nodetype[i] == "" || rec_nodetype[i] == "none")
+               continue
+            if (rec_marks[i] !~ /(^|,)no-share-shirk(,|$)/)
+               continue
+            if (rec_exists[i] != "1")
+               continue
+            if (!doctor_is_platform_enabled(rec_marks[i]))
+               continue
+            if (!(rec_name[i] in squatted))
+               squatted[rec_name[i]] = i
+         }
+
+         for (i = 1; i <= total; i++)
+         {
+            if (rec_nodetype[i] == "" || rec_nodetype[i] == "none")
+               continue
+            if (rec_marks[i] ~ /(^|,)no-dependency(,|$)/)
+               continue
+            if (rec_address[i] == rec_parent[i])
+               continue
+            if (rec_exists[i] == "1")
+               continue
+            if (!doctor_is_fetchable(rec_marks[i]))
+               continue
+            if (rec_name[i] in squatted)
+               continue
+            if (!(rec_address[i] in seen))
+            {
+               seen[rec_address[i]] = 1
+               print rec_address[i] "\t" rec_parent[i]
+               found = 1
+            }
+         }
+         exit(found ? 0 : 1)
+      }
    ' "${tmpfile}"
+}
+
+
+sde::dependency::has_unfetched_dependencies()
+{
+   log_entry "sde::dependency::has_unfetched_dependencies" "$@"
+
+   sde::dependency::unfetched_dependencies "$@" > /dev/null
 }
 
 
@@ -3453,6 +3527,9 @@ sde::dependency::doctor_main()
    local rc
    local show_uuid
    local tmpfile
+   local unfetched
+   local address
+   local parent
 
    show_uuid='1'
    if [ "${OPTION_NO_UUID}" = 'YES' ]
@@ -3462,6 +3539,9 @@ sde::dependency::doctor_main()
 
    r_make_tmp_file "mulle-sde-dependency-doctor" || return 1
    tmpfile="${RVAL}"
+
+   log_info "Walking the complete sourcetree, including the sourcetrees of fetched dependencies,"
+   log_info "to diagnose duplicate and conflicting dependencies. This can take a while"
 
    sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
    rc=$?
@@ -3481,35 +3561,53 @@ sde::dependency::doctor_main()
    # failing fetch (offline, bad URL) does not abort the doctor: the unfetched
    # dependencies are reported below instead.
    #
-   if [ "${OPTION_FETCH}" = 'YES' -a "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" != 'YES' ] &&
-      sde::dependency::has_unfetched_dependencies "${tmpfile}"
+   if [ "${OPTION_FETCH}" = 'YES' -a "${MULLE_FLAG_EXEKUTOR_DRY_RUN:-}" != 'YES' ]
    then
-      if [ "${MULLE_SDE_FETCH:-}" = 'NO' ]
+      if sde::dependency::has_unfetched_dependencies "${tmpfile}"
       then
-         log_verbose "Fetching is disabled by environment MULLE_SDE_FETCH"
-      else
-         include "sde::fetch"
+         unfetched="`sde::dependency::unfetched_dependencies "${tmpfile}"`"
 
-         log_info "Dependencies are missing, fetching them first"
-
-         fetch_rc=0
-         ( sde::fetch::main --quick-check --no-reflect ) || fetch_rc=$?
-
-         if [ ${fetch_rc} -ne 0 ]
+         if [ "${MULLE_SDE_FETCH:-}" = 'NO' ]
          then
-            log_warning "Could not fetch all dependencies; the diagnosis may be incomplete"
-         fi
+            log_verbose "Fetching is disabled by environment MULLE_SDE_FETCH"
+         else
+            include "sde::fetch"
 
-         #
-         # Walk again, now that the dependencies are (hopefully) present.
-         #
-         sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
-         rc=$?
+            log_info "The walk cannot descend into dependencies that are not fetched yet:"
 
-         if [ $rc -ne 0 ]
-         then
-            remove_file_if_present "${tmpfile}"
-            return $rc
+            while IFS="	" read -r address parent
+            do
+               if [ "${parent}" = "." ]
+               then
+                  log_info "   ${address} (from the project)"
+               else
+                  log_info "   ${address} (from \"${parent}\")"
+               fi
+            done <<< "${unfetched}"
+
+            log_info "Dependencies are missing, fetching them first so their sourcetrees can be diagnosed too"
+
+            fetch_rc=0
+            ( sde::fetch::main --quick-check --no-reflect ) || fetch_rc=$?
+
+            if [ ${fetch_rc} -ne 0 ]
+            then
+               log_warning "Could not fetch all dependencies; the diagnosis may be incomplete"
+            fi
+
+            #
+            # Walk again, now that the dependencies are (hopefully) present.
+            #
+            log_info "Walking the complete sourcetree again, now with the fetched dependencies"
+
+            sde::dependency::doctor_walk "${tmpfile}" ${WALK_ARGS}
+            rc=$?
+
+            if [ $rc -ne 0 ]
+            then
+               remove_file_if_present "${tmpfile}"
+               return $rc
+            fi
          fi
       fi
    fi
@@ -3532,6 +3630,9 @@ sde::dependency::doctor_main()
          bname_count = 0
          self_count = 0
          unfetched_count = 0
+         squatted_count = 0
+         ds_count = 0
+         uuid_count = 0
       }
 
       #
@@ -3569,10 +3670,84 @@ sde::dependency::doctor_main()
       }
 
       #
-      # The walk runs with --no-dedupe, so a node reachable by more than one
-      # path is visited (and therefore reported) many times. Only print each
-      # distinct parent/definition pair once, otherwise the report is an
-      # unreadable wall of identical lines.
+      # Userinfo is an assoc array ("key=value" lines) and is base64 encoded
+      # by sourcetree as soon as it contains a linefeed or a semicolon. The
+      # raw value is all the walk gives us, so decode it when necessary.
+      #
+      function doctor_userinfo_text(raw,   cmd, line, text) {
+         if (substr(raw, 1, 7) != "base64:")
+            return raw
+         cmd = "printf %s " substr(raw, 8) " | mulle_base64 --decode 2>/dev/null"
+         text = ""
+         while ((cmd | getline line) > 0)
+            text = text (text == "" ? "" : "\n") line
+         close(cmd)
+         return text
+      }
+
+      function doctor_aliases_include(raw, name,   text, lines, n, i, line, aliases, m, j) {
+         text = doctor_userinfo_text(raw)
+         n = split(text, lines, "\n")
+         for (i = 1; i <= n; i++)
+         {
+            line = lines[i]
+            if (line !~ /^aliases=/)
+               continue
+            sub(/^aliases=/, "", line)
+            m = split(line, aliases, ",")
+            for (j = 1; j <= m; j++)
+            {
+               # aliases may carry a "Debug:" / "Release:" prefix
+               sub(/^[^:]*:/, "", aliases[j])
+               if (aliases[j] == name)
+                  return 1
+            }
+         }
+         return 0
+      }
+
+      function doctor_share_name(address,   name) {
+         name = address
+         sub(/.*\//, "", name)
+         return name
+      }
+
+      #
+      # A datasource is the directory of a sourcetree config, as reported by
+      # the walk. The root of the walk is "/" (the project), everything else
+      # is absolute. Strip the trailing slash (the walk uses both forms) and
+      # map the root to "." so that its config can be opened.
+      #
+      function doctor_config_base(path,   base) {
+         base = path
+         sub(/\/+$/, "", base)
+         if (base == "" || base == "/")
+            base = "."
+         return base
+      }
+
+      function doctor_nodeline_address(line,   n, fields) {
+         n = split(line, fields, ";")
+         return n >= 1 ? fields[1] : ""
+      }
+
+      #
+      # Name the node that declares a config, so the report says where to
+      # look instead of printing a stash path.
+      #
+      function doctor_declared_in(base,   owner) {
+         owner = ds_owner[base]
+         if (owner == "" || owner == ".")
+            return "the project"
+         return "\"" owner "\""
+      }
+
+      #
+      # The walk deduplicates by nodeline, so the same definition is visited
+      # once, but a node that several parents define differently is visited
+      # once per definition. Only print each distinct parent/definition pair
+      # once, otherwise the report becomes an unreadable wall of identical
+      # lines.
       #
       function print_unique_inherited(addr, i,   key) {
          key = addr "|" rec_parent[i] "|" describe(i)
@@ -3597,6 +3772,22 @@ sde::dependency::doctor_main()
          marks = $12
          userinfo = $13
          exists = $14
+
+         #
+         # Remember every config the walk has visited, so that its nodelines
+         # can be checked for duplicate UUIDs. This happens before the
+         # platform filter: a UUID must be unique regardless of the platform a
+         # node is enabled on.
+         #
+         if (datasource != "")
+         {
+            base = doctor_config_base(datasource)
+            if (!(base in ds_owner))
+            {
+               ds_owner[base] = parent
+               ds_list[++ds_count] = base
+            }
+         }
 
          if (nodetype == "" || nodetype == "none")
             next
@@ -3627,20 +3818,15 @@ sde::dependency::doctor_main()
          rec_fetchoptions[n] = fetchoptions
          rec_marks[n] = marks
          rec_userinfo[n] = userinfo
+         rec_exists[n] = exists
          rec_sig[n] = nodetype "|" doctor_source_url(nodetype, url, branch) "|" tag "|" branch "|" fetchoptions
 
          #
          # A dependency whose source is not present in the stash could not be
-         # walked, so its own dependencies are invisible to the analysis. Only
-         # count it once, so the report stays readable when the tree is shared.
-         # A node that is excluded on this platform is never fetched, so it is
-         # not an unfetched dependency.
+         # walked, so its own dependencies are invisible to the analysis.
+         # Classifying them happens in the END block, because a dependency
+         # that is squatted by an amalgamation is not missing at all.
          #
-         if (exists != "1" && doctor_is_fetchable(marks) && !(address in unfetched_seen))
-         {
-            unfetched_seen[address] = 1
-            unfetched_list[++unfetched_count] = n
-         }
 
          #
          # a node whose address equals its parent is listed in its own
@@ -3681,6 +3867,117 @@ sde::dependency::doctor_main()
       }
 
       END {
+         #
+         # A UUID identifies one nodeline and is expected to be unique. The
+         # walk deduplicates by nodeline, so a UUID that a *different*
+         # nodeline reuses never shows up twice in the records above. Read the
+         # configs the walk visited and compare their nodelines instead.
+         #
+         # The same nodeline may appear in the "etc" and the "share" config of
+         # the same datasource (a project publishes its sourcetree), so that
+         # pairing is not a duplicate.
+         #
+         for (d = 1; d <= ds_count; d++) {
+            base = ds_list[d]
+
+            configs = ".mulle/etc/sourcetree/config .mulle/share/sourcetree/config"
+            config_count = split(configs, config_paths, " ")
+
+            for (c = 1; c <= config_count; c++) {
+               file = base "/" config_paths[c]
+
+               while ((getline line < file) > 0) {
+                  sub(/\r$/, "", line)
+                  sub(/[ \t]+$/, "", line)
+                  if (line == "" || substr(line, 1, 1) == "#")
+                     continue
+
+                  if (split(line, fields, ";") < 4)
+                     continue
+                  uuid = fields[4]
+                  sub(/^[ \t]+/, "", uuid)
+                  sub(/[ \t]+$/, "", uuid)
+                  if (uuid == "")
+                     continue
+
+                  if (!(uuid in uuid_first)) {
+                     uuid_first[uuid] = line
+                     uuid_first_base[uuid] = base
+                     uuid_first_file[uuid] = file
+                     uuid_uuids[++uuid_count] = uuid
+                     continue
+                  }
+
+                  if (line == uuid_first[uuid] && base == uuid_first_base[uuid])
+                  {
+                     #
+                     # the published copy of the very same nodeline, or the
+                     # same nodeline listed more than once in one config
+                     #
+                     if (file != uuid_first_file[uuid])
+                        continue
+                     if (!(uuid in uuid_other)) {
+                        uuid_other[uuid] = line
+                        uuid_other_base[uuid] = base
+                     }
+                     continue
+                  }
+
+                  if (!(uuid in uuid_other)) {
+                     uuid_other[uuid] = line
+                     uuid_other_base[uuid] = base
+                  }
+               }
+               close(file)
+            }
+         }
+
+         #
+         # A no-share-shirk node squats the share space that is named after
+         # its basename. Any other node with that name is deliberately never
+         # fetched, the amalgamation provides it instead.
+         #
+         for (i = 1; i <= total; i++) {
+            if (rec_nodetype[i] == "" || rec_nodetype[i] == "none")
+               continue
+            if (!rec_shirk[i])
+               continue
+            if (rec_exists[i] != "1")
+               continue
+
+            name = doctor_share_name(rec_address[i])
+            if (!(name in squatter))
+               squatter[name] = i
+         }
+
+         #
+         # Classify the dependencies whose source is not present: either a
+         # fetch could still provide them (unfetched) or an amalgamation
+         # squats them (squatted). Only count each address once, so the report
+         # stays readable when the tree is shared.
+         #
+         for (i = 1; i <= total; i++) {
+            if (rec_nodetype[i] == "" || rec_nodetype[i] == "none")
+               continue
+            if (rec_address[i] == rec_parent[i])
+               continue
+            if (rec_exists[i] == "1")
+               continue
+            if (!doctor_is_fetchable(rec_marks[i]))
+               continue
+            if (rec_address[i] in unfetched_seen || rec_address[i] in squatted_seen)
+               continue
+
+            name = doctor_share_name(rec_address[i])
+            if (name in squatter) {
+               squatted_seen[rec_address[i]] = 1
+               squatted_list[++squatted_count] = i
+            } else {
+               unfetched_seen[rec_address[i]] = 1
+               unfetched_list[++unfetched_count] = i
+            }
+         }
+
          for (a = 1; a <= address_count; a++) {
             addr = addresses[a]
             direct_count = 0
@@ -3831,6 +4128,84 @@ sde::dependency::doctor_main()
             print "   This is a malformed or stale sourcetree config and should be fixed."
          }
 
+         #
+         # A squatted dependency is not missing: sourcetree never fetches it
+         # because the amalgamation provides it. That only works if the
+         # generated build of the consumer knows about the amalgamation. If
+         # the consumer does not alias the owning library, it will search for
+         # a standalone library that is never built.
+         #
+         for (s = 1; s <= squatted_count; s++) {
+            i = squatted_list[s]
+
+            name = doctor_share_name(rec_address[i])
+            sq = squatter[name]
+            owner = rec_parent[sq]
+            if (owner == ".")
+               owner = ""
+
+            #
+            # An alias that mentions the owning library makes the generated
+            # build find the amalgamation, so there is nothing to report.
+            #
+            if (owner != "" && doctor_aliases_include(rec_userinfo[i], owner))
+               continue
+
+            issue_count++
+            print ""
+            print "Squatted dependency \"" name "\":"
+            print "   \"" rec_parent[i] "\" lists \"" name "\", but the amalgamation"
+            if (owner != "")
+               print "   \"" rec_address[sq] "\" from \"" owner "\" squats its share space"
+            else
+               print "   \"" rec_address[sq] "\" squats its share space"
+            print "   (no-share-shirk), so \"" name "\" is never fetched or built on"
+            print "   its own. Generated builds that look for a standalone \"" name "\""
+            print "   library will not find it."
+            if (owner != "") {
+               print "   Let them look for the amalgamation instead:"
+               print "      mulle-sde dependency set " name " aliases " owner "," name
+               print "   (run inside \"" rec_parent[i] "\", which declares the dependency)"
+               if (rec_parent[i] != ".")
+                  print "   There it is a dependency of this project, so the proper fix" \
+                        " belongs in the sourcetree of \"" rec_parent[i] "\" itself."
+            } else {
+               print "   Let them look for the library of this project instead, or remove"
+               print "   the dependency that requests it."
+            }
+         }
+
+         #
+         # Report UUIDs that identify more than one nodeline. The owner of a
+         # config is the node that was walked to reach it, which is how the
+         # user knows where to look.
+         #
+         for (u = 1; u <= uuid_count; u++) {
+            uuid = uuid_uuids[u]
+            if (!(uuid in uuid_other))
+               continue
+
+            issue_count++
+            print ""
+            print "Duplicate UUID \"" uuid "\":"
+            if (uuid_other[uuid] == uuid_first[uuid] &&
+                uuid_other_base[uuid] == uuid_first_base[uuid]) {
+               print "   The same nodeline is listed more than once in the"
+               print "   sourcetree of " doctor_declared_in(uuid_first_base[uuid]) ":"
+               print "      " doctor_nodeline_address(uuid_first[uuid])
+            } else {
+               print "   A UUID identifies one nodeline and must be unique, but this"
+               print "   one is used in more than one sourcetree:"
+               print "      " doctor_nodeline_address(uuid_first[uuid]) " (from " doctor_declared_in(uuid_first_base[uuid]) ")"
+               print "      " doctor_nodeline_address(uuid_other[uuid]) " (from " doctor_declared_in(uuid_other_base[uuid]) ")"
+               if (uuid_other[uuid] == uuid_first[uuid])
+                  print "   The two nodelines are identical, so a sourcetree config was copied."
+            }
+            print "   Commands like `mulle-sourcetree remove` and the merge of share"
+            print "   and etc configurations then act on the wrong node."
+            print "   Remove the duplicate and add it again, so that it gets a fresh UUID."
+         }
+
          if (unfetched_count > 0) {
             print ""
             print "Unfetched dependencies (their subtrees could not be walked):"
@@ -3879,7 +4254,7 @@ sde::dependency::doctor_main()
       esac
 
       case "${analysis}" in
-         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*)
+         *"Duplicate direct dependency"*|*"Superfluous direct dependency"*|*"Duplicate UUID"*)
             tips="${tips}
    ${C_INFO}mulle-sourcetree remove <uuid>${C_RESET} : remove a dependency"
          ;;
@@ -3896,6 +4271,13 @@ sde::dependency::doctor_main()
          *"Unfetched dependenc"*)
             tips="${tips}
    ${C_INFO}mulle-sde fetch${C_RESET}               : fetch the missing dependencies"
+         ;;
+      esac
+
+      case "${analysis}" in
+         *"Squatted dependenc"*)
+            tips="${tips}
+   ${C_INFO}mulle-sde dependency set${C_RESET}       : alias the amalgamation that provides it"
          ;;
       esac
 

@@ -291,9 +291,9 @@ ${output}"
 
    #
    # Scenario 5: a node lists its own node in its sourcetree config. Without
-   # a guard the walk (which runs with --no-dedupe) descends into the node
-   # forever, until the shell function nesting limit is hit. The doctor must
-   # survive and report the malformed config.
+   # a will-descend guard the walk descends into the node forever, until the
+   # shell function nesting limit is hit. The doctor must survive and report
+   # the malformed config.
    #
    log_verbose "Scenario 5: self-referential dependency"
 
@@ -322,14 +322,13 @@ ${output}"
       "doctor did not explain the self-reference"
 
    #
-   # Scenario 6: the walk runs with --no-dedupe, so a node reachable by more
-   # than one path is visited (and reported) several times. The report must
-   # collapse identical parent/definition pairs, or it becomes an unreadable
-   # wall of the same line repeated.
+   # Scenario 6: an identically defined node is inherited through more than
+   # one path. The report must collapse identical parent/definition pairs, or
+   # it becomes an unreadable wall of the same line repeated.
    #
    #   p6 -> m6 -> z6 (tag 1.0.0)
-   #   q6 -> m6 -> z6 (tag 1.0.0)   m6 is reached twice, so z6 is reported
-   #   r6 -> z6 (tag 2.0.0)         twice from m6
+   #   q6 -> m6 -> z6 (tag 1.0.0)   m6 is reached twice
+   #   r6 -> z6 (tag 2.0.0)         z6 is also defined differently
    #
    log_verbose "Scenario 6: repeated inherited entries are deduplicated"
 
@@ -384,6 +383,15 @@ ${output}"
       "doctor did not warn that the diagnosis is not authoritative"
    expect_no_match 'No issues found.' "${output}" \
       "doctor claimed a clean bill of health although a dependency is unfetched"
+
+   #
+   # The walk is the slow part of the doctor, so it must announce it before
+   # it starts instead of staying silent for minutes.
+   #
+   output="`( cd "${directory}" && run_mulle_sde --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Walking the complete sourcetree' "${output}" \
+      "doctor did not announce the sourcetree walk"
 
    ( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --strict --no-tips ) \
       >/dev/null 2>&1 \
@@ -673,6 +681,109 @@ plain-dep;tar;;e0000000-0000-0000-0000-000000000002;file:///repos/plain-dep;;;;'
       "doctor help does not document --no-tips"
    expect_match '--no-uuid' "${output}" \
       "doctor help does not document --no-uuid"
+
+   #
+   # Scenario 10: a no-share-shirk amalgamation squats the share space of a
+   # dependency that another dependency lists. Sourcetree never fetches the
+   # squatted dependency, so the consumer must alias the amalgamation. The
+   # doctor must say that instead of merely calling the dependency unfetched.
+   #
+   log_verbose "Scenario 10: squatted dependency"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address squatter "file:///repos/squatter" &&
+      mulle-sourcetree -s add --nodetype git --address squatted-parent "file:///repos/squatted-parent"
+   ) || fail "dependency add squatter/squatted-parent failed"
+
+   write_stash_config "${stash_dir}" "squatted-parent" \
+'mulle-zlib;tar;;aaaaaaaa-0000-0000-0000-000000000001;file:///repos/mulle-zlib;;;;'
+
+   write_stash_config "${stash_dir}" "squatter" \
+'src/mulle-zlib;clib;no-all-load,no-build,no-clobber,no-header,no-import,no-link,no-readwrite,no-share,no-share-shirk;aaaaaaaa-0000-0000-0000-000000000002;file:///repos/src/mulle-zlib;;;;'
+
+   #
+   # The amalgamated source has to exist, otherwise the squat is not effective
+   # and the dependency really is unfetched.
+   #
+   mkdir_if_missing "${stash_dir}/squatter/src/mulle-zlib" || fail "mkdir failed"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Squatted dependency "mulle-zlib"' "${output}" \
+      "doctor did not report the squatted dependency"
+   expect_match 'from "squatter"' "${output}" \
+      "doctor did not name the amalgamation that squats the dependency"
+   expect_match 'mulle-sde dependency set mulle-zlib aliases squatter,mulle-zlib' "${output}" \
+      "doctor did not suggest aliasing the amalgamation"
+
+   #
+   # With the alias in place the generated build finds the amalgamation, so
+   # the doctor must not complain anymore.
+   #
+   write_stash_config "${stash_dir}" "squatted-parent" \
+'mulle-zlib;tar;;aaaaaaaa-0000-0000-0000-000000000001;file:///repos/mulle-zlib;;;;aliases=squatter,mulle-zlib'
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_no_match 'Squatted dependency' "${output}" \
+      "doctor still reports the squatted dependency after the alias was added"
+
+   #
+   # Scenario 11: the same dependency is listed twice in the project
+   # sourcetree. The walk deduplicates by nodeline, so the two entries must
+   # differ (here: their UUIDs), exactly like a bad merge would produce them.
+   # The doctor must still see both and report the duplicate.
+   #
+   log_verbose "Scenario 11: duplicate direct dependency"
+
+   write_stash_config "${stash_dir}" "dup" '# dup has no dependencies'
+
+   printf '%s\n' \
+      'dup;git;;dddddddd-0000-0000-0000-000000000001;file:///repos/dup;;;;' \
+      'dup;git;;dddddddd-0000-0000-0000-000000000002;file:///repos/dup;;;;' \
+      >> "${directory}/.mulle/etc/sourcetree/config" || fail "could not duplicate the direct entry"
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Duplicate direct dependency "dup"' "${output}" \
+      "doctor did not report the duplicate direct dependency"
+
+   #
+   # Scenario 12: two nodelines share one UUID. That is forbidden, because
+   # `mulle-sourcetree remove` and the merge of share and etc configurations
+   # identify nodes by UUID. The same nodeline in the etc and the share config
+   # of one project is fine though, that is just the published copy.
+   #
+   log_verbose "Scenario 12: duplicate UUID"
+
+   printf '%s\n' \
+      'uuidone;git;;eeeeeeee-1111-1111-1111-111111111111;file:///repos/uuidone;;;;' \
+      'uuidtwo;git;;eeeeeeee-1111-1111-1111-111111111111;file:///repos/uuidtwo;;;;' \
+      >> "${directory}/.mulle/etc/sourcetree/config" || fail "could not add the duplicate UUID"
+
+   (
+      cd "${directory}" &&
+      mulle-sourcetree -s add --nodetype git --address published "file:///repos/published"
+   ) || fail "dependency add published failed"
+
+   write_stash_config "${stash_dir}" "published" \
+'pub;git;;ffffffff-2222-2222-2222-222222222222;file:///repos/pub;;;;'
+
+   mkdir_if_missing "${stash_dir}/published/.mulle/share/sourcetree" || exit 1
+   cp "${stash_dir}/published/.mulle/etc/sourcetree/config" \
+      "${stash_dir}/published/.mulle/share/sourcetree/config" || exit 1
+
+   output="`( cd "${directory}" && run_mulle_sde -s --mulle-no-color dependency doctor --no-fetch --no-tips ) 2>&1`"
+
+   expect_match 'Duplicate UUID "eeeeeeee-1111-1111-1111-111111111111"' "${output}" \
+      "doctor did not report the duplicate UUID"
+   expect_match 'uuidone (from the project)' "${output}" \
+      "doctor did not name the first nodeline of the duplicate UUID"
+   expect_match 'uuidtwo (from the project)' "${output}" \
+      "doctor did not name the second nodeline of the duplicate UUID"
+   expect_no_match 'ffffffff-2222-2222-2222-222222222222' "${output}" \
+      "doctor reported the published copy of a nodeline as a duplicate UUID"
 
    log_info "----- ALL PASSED -----"
    cd /
