@@ -117,14 +117,15 @@ __mulle_sde_global_flags() {
 }
 
 # All top-level commands (cached; stable across a session).
-# `mulle-sde commands` lists every command including hidden / undocumented
-# ones and aliases, so it is the authoritative source.
+# `mulle-sde commands` lists the documented commands (including undocumented
+# ones), so it is the authoritative source. The static list below is only used
+# when that fails; it deliberately omits hidden helpers like `dependency-dir`.
 __mulle_sde_commands() {
   if ! __mulle_sde_static_cache_get "__mulle_sde_cached_commands"; then
     local out
     out="$(mulle-sde commands 2>&1 | awk '{print $1}' | grep -v '^-' | tr '\n' ' ')"
     if [ -z "$out" ]; then
-      out="add addiction-dir api bash-completion callback cd check recheck clean commands common-unames config craft craftinfo craftinfos craftorder craftorders craft-status craftstatus crun debug def definition definition-editor definitions dep dependency dependency-dir dependency-eval dependency-exec dependency-ls dependency-open dependency-tree doctor donefile donefiles edit editor enter env env-identifier environment environment-editor exec execute export ext extension fetch file files filename find get headerorder hostname howto ignore init init-and-enter install json kitchen-dir lib libexec-dir libraries library library-path link-args linkorder list log logstatus mark match migrate monitor monitor-editor move pat patterncheck patternenv patternfile patternfile-editor patternfiles patternmatch platform product project project-dir protect recraft reflect reinit remove retest run search searchpath set shared show source-dir sourcetree sourcetree-editor stash-dir status steal style sub subproject subprojects sweatcoding symbol symbols symlink task test todo tool tool-editor tool-env treestatus uname unprotect unveil update upgrade username version vibecoding view"
+      out="add addiction-dir api bash-completion callback cd check recheck clean commands common-unames config craft craftinfo craftinfos craftorder craftorders craft-status craftstatus crun debug def definition definition-editor definitions dep dependency dependency-eval dependency-exec dependency-ls dependency-open dependency-tree doctor donefile donefiles edit editor enter env env-identifier environment environment-editor exec execute export ext extension fetch file files filename find get headerorder hostname howto ignore init init-and-enter install json kitchen-dir lib libexec-dir libraries library library-path link-args linkorder list log logstatus mark match migrate monitor monitor-editor move pat patterncheck patternenv patternfile patternfile-editor patternfiles patternmatch platform product project project-dir protect recraft reflect reinit remove retest run search searchpath set shared show source-dir sourcetree sourcetree-editor stash-dir status steal style sub subproject subprojects sweatcoding symbol symbols symlink task test todo tool tool-editor tool-env treestatus uname unprotect unveil update upgrade username verify version vibecoding view"
     fi
     __mulle_sde_static_cache_set "__mulle_sde_cached_commands" "$(__mulle_sde_unique $out)"
   fi

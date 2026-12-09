@@ -313,11 +313,11 @@ class CommandAnalyzer:
             'Project Configuration': ['environment', 'extension', 'config', 'project', 'style'],
             'Pattern Files': ['patternfile', 'match', 'patterncheck', 'patternenv', 'filename', 'ignore'],
             'Information': ['status', 'view', 'show', 'log', 'product', 'craftorder', 'linkorder', 
-                           'headerorder', 'symbol', 'json', 'treestatus', 'craftstatus'],
+                           'headerorder', 'symbol', 'json', 'treestatus', 'craftstatus', 'verify'],
             'Advanced': ['export', 'subproject', 'unveil', 'protect', 'unprotect', 'vibecoding', 
                         'sweatcoding', 'edit', 'api', 'howto', 'install'],
             'Utilities': ['tool', 'searchpath', 'get', 'set', 'env-identifier', 'donefile',
-                         'addiction-dir', 'dependency-dir', 'kitchen-dir', 'stash-dir',
+                         'addiction-dir', 'kitchen-dir', 'stash-dir',
                          'libexec-dir', 'project-dir', 'source-dir', 'library-path', 'uname']
         }
         

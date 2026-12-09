@@ -36,3 +36,14 @@ mulle-sde howto show --keyword styleguide --keyword "${value}"
 ```
 
 This gets the style information for the project. It is NOT optional.
+
+
+## WHEN A BUILD, RUN OR TEST LOOKS STALE
+
+Run `mulle-sde verify` first (or `mulle-sde test verify` in a test project).
+
+It compares the built product with the project's sources and reports `STALE`,
+`MISSING` or `UPTODATE` without changing anything. Only then decide whether to
+`recraft` or clean. Do not inspect `dependency/`, `stash/`, `kitchen/` or other
+build internals to diagnose staleness, and do not use `mulle-sde dependency-dir`
+for it.

@@ -43,6 +43,10 @@ Usage:
    Compare the main project's source files and headers with its built product.
    This checks the project itself and does not require a test environment.
 
+   Run this when a build, run, or test result looks stale, before cleaning or
+   rebuilding. A STALE conclusion means the sources are newer than the product;
+   MISSING means there is no product for that platform/configuration.
+
 Options:
    --platform <name>       : check the product for this platform
    --sdk <name>            : check the product for this SDK

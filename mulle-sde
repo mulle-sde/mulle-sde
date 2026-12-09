@@ -118,6 +118,7 @@ function sde::print_commands()
    search         : search and update the shared documentation index
    shared         : manage the opt-in shared dependency store
    status         : show information about the current project state
+   verify         : check if the main product is stale against its sources
    view           : give an overview over the project settings"
 
       HIDDEN_COMMANDS="\
@@ -1556,6 +1557,12 @@ project-tree|*-tree|*-editor|*-open|*-ls|*-exec|*-eval|*:*|*::*)
       ;;
 
       'commands')
+         #
+         # `dependency-dir` is deliberately not listed. It exposes build
+         # internals that agents should not inspect. Diagnose a stale build
+         # with `mulle-sde verify` and dependency problems with
+         # `mulle-sde dependency doctor`.
+         #
          cat <<EOF
 add - create a source file from templates (help: yes)
 addiction-dir - print path to addiction/dependency build directory (help: no)
@@ -1584,7 +1591,6 @@ definition-editor - run definition GUI editor (needs node.js) (help: no)
 definitions - alias for definition (help: yes)
 dep - alias for dependency (help: yes)
 dependency - manage third party components (like GitHub projects) (help: yes)
-dependency-dir - print path to dependency directory (help: no)
 dependency-ls - execute ls command in dependency directory (help: no)
 dependency-open - execute open command in dependency directory (help: no)
 dependency-tree - show tree of dependency directory (help: no)
@@ -1682,7 +1688,7 @@ uname - the simplified uname(1) (help: no)
 unprotect - unprotect files (help: yes)
 unveil - produce sandbox CSV (help: yes)
 update - update dependencies (help: yes)
-verify - verify the main project product against its sources (help: yes)
+verify - check if the main project product is stale against its sources (help: yes)
 upgrade - upgrade mulle-sde project (help: yes)
 username - print username (help: no)
 version - show mulle-sde version (help: no)
