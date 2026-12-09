@@ -129,6 +129,11 @@ Usage:
    craft clean setups. You can use 'sweatcoding' instead of 'vibecoding'
    to invert the meaning.
 
+   In vibecoding mode \`mulle-sde commands\` does not advertise the build
+   directory commands (\`dependency-dir\`, \`kitchen-dir\`, ...) or the
+   dependency helpers, so that AIs use \`verify\`, \`dependency doctor\` and
+   \`log\` instead of poking around in dependency/, stash/ and kitchen/.
+
    With the \`--test\` option you can enforce running tests after each craft,
    which is probably not a good idea, because it slows the AI down massively
    and will impede progressive ideas. This only applies to mulle-test
