@@ -317,7 +317,7 @@ class CommandAnalyzer:
             'Advanced': ['export', 'subproject', 'unveil', 'protect', 'unprotect', 'vibecoding', 
                         'sweatcoding', 'edit', 'api', 'howto', 'install'],
             'Utilities': ['tool', 'searchpath', 'get', 'set', 'env-identifier', 'donefile',
-                         'addiction-dir', 'kitchen-dir', 'stash-dir',
+                         'addiction-dir', 'dependency-dir', 'kitchen-dir', 'stash-dir',
                          'libexec-dir', 'project-dir', 'source-dir', 'library-path', 'uname']
         }
         

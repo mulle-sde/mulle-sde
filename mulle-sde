@@ -66,12 +66,77 @@ then
 fi
 
 #
+# Commands that are useful to a human, but are not advertised to AIs. In
+# vibecoding mode they hand out paths into build state (dependency/, kitchen/,
+# stash/, ...) or run commands there. An AI that sees them tends to poke around
+# in those directories instead of using the proper tools (`dependency doctor`,
+# `verify`, `log`, `craftinfo`, `files`, ...).
+#
+# Returns YES or NO in RVAL. `mulle-sde commands` and `mulle-sde help` run
+# before the project environment is set up, so MULLE_VIBECODING may not be
+# set yet and mulle-env has to be asked.
+#
+function sde::r_vibecoding_mode()
+{
+   RVAL="${MULLE_VIBECODING:-}"
+
+   case "${RVAL}" in
+      'YES'|'NO')
+      ;;
+      *)
+         RVAL="`"${MULLE_ENV:-mulle-env}" -s ${MULLE_ENV_FLAGS} get --output-eval MULLE_VIBECODING 2>/dev/null`"
+         RVAL="${RVAL:-NO}"
+      ;;
+   esac
+}
+
+
+#
+# Remove the commands hidden in vibecoding mode from a list of
+# "name - description" or "   name : description" lines.
+#
+function sde::filter_vibecoding_commands()
+{
+   local vibecoding="$1"
+   local line
+   local name
+
+   if [ "${vibecoding}" != 'YES' ]
+   then
+      cat
+      return 0
+   fi
+
+   while IFS= read -r line
+   do
+      # strip leading whitespace, then cut at the first space, colon or dash
+      name="${line#"${line%%[![:space:]]*}"}"
+      name="${name%%[[:space:]:]*}"
+
+      case "${name}" in
+         'addiction-dir'|'craftorder-kitchen-dir'|'dependency-dir'|\
+'dependency-eval'|'dependency-exec'|'dependency-ls'|'dependency-open'|\
+'dependency-tree'|'kitchen-dir'|'libexec-dir'|'stash-dir')
+            continue
+         ;;
+      esac
+
+      printf '%s\n' "${line}"
+   done
+}
+
+
+#
 # This is the sde::main user interface to mulle-sde
 # sorta like git
 #
 function sde::print_commands()
 {
    local show_all="${1:-NO}"
+   local vibecoding
+
+   sde::r_vibecoding_mode
+   vibecoding="${RVAL}"
 
    if [ -z "${MULLE_VIRTUAL_ROOT}" -a ! -d .mulle/etc/env ]
    then
@@ -156,11 +221,11 @@ function sde::print_commands()
    unveil         : produce sandbox CSV"
    fi
 
-   printf "%s\n" "${SHOWN_COMMANDS}" | LC_ALL=C sort
+   printf "%s\n" "${SHOWN_COMMANDS}" | LC_ALL=C sort | sde::filter_vibecoding_commands "${vibecoding}"
 
    if [ "${show_all}" != 'NO' ]
    then
-      printf "%s\n" "${HIDDEN_COMMANDS}" | LC_ALL=C sort
+      printf "%s\n" "${HIDDEN_COMMANDS}" | LC_ALL=C sort | sde::filter_vibecoding_commands "${vibecoding}"
    fi
 }
 
@@ -1558,12 +1623,15 @@ project-tree|*-tree|*-editor|*-open|*-ls|*-exec|*-eval|*:*|*::*)
 
       'commands')
          #
-         # `dependency-dir` is deliberately not listed. It exposes build
-         # internals that agents should not inspect. Diagnose a stale build
-         # with `mulle-sde verify` and dependency problems with
-         # `mulle-sde dependency doctor`.
+         # The build directory commands and the dependency-* helpers are
+         # listed for humans, but hidden in vibecoding mode. They lead AIs
+         # into dependency/, stash/ and kitchen/ instead of the proper tools.
+         # Staleness is diagnosed with `mulle-sde verify`, dependency problems
+         # with `mulle-sde dependency doctor`.
          #
-         cat <<EOF
+         sde::r_vibecoding_mode
+
+         cat <<EOF | sde::filter_vibecoding_commands "${RVAL}"
 add - create a source file from templates (help: yes)
 addiction-dir - print path to addiction/dependency build directory (help: no)
 api - show API documentation from dependencies (help: yes)
@@ -1591,6 +1659,7 @@ definition-editor - run definition GUI editor (needs node.js) (help: no)
 definitions - alias for definition (help: yes)
 dep - alias for dependency (help: yes)
 dependency - manage third party components (like GitHub projects) (help: yes)
+dependency-dir - print path to dependency directory (help: no)
 dependency-ls - execute ls command in dependency directory (help: no)
 dependency-open - execute open command in dependency directory (help: no)
 dependency-tree - show tree of dependency directory (help: no)

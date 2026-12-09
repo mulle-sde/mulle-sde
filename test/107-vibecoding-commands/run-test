@@ -1,0 +1,201 @@
+#! /bin/sh
+#
+# In vibecoding mode mulle-sde must not advertise commands that hand out
+# build directories (dependency-dir, kitchen-dir, stash-dir, ...) or run
+# commands in them (dependency-ls, dependency-open, ...). A human still sees
+# them. `mulle-sde commands` usually runs before the project environment is
+# set up, so it has to ask mulle-env for MULLE_VIBECODING.
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+MULLE_NO_COLOR='YES'
+export MULLE_NO_COLOR
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+expect_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+      ;;
+      *)
+         fail "${label}: expected \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+expect_not_contains()
+{
+   local label="$1"
+   local needle="$2"
+   local text="$3"
+
+   case "${text}" in
+      *"${needle}"*)
+         fail "${label}: did not expect \"${needle}\" in:
+${text}"
+      ;;
+   esac
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local fakebin
+   local mulle_env
+   local output
+
+   mulle_env="`command -v mulle-env`" || exit 1
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   fakebin="${directory}/bin"
+
+   mkdir_if_missing "${fakebin}"
+
+   #
+   # answer the vibecoding query, delegate everything else to the real
+   # mulle-env so that mulle-sde startup keeps working
+   #
+   cat > "${fakebin}/mulle-env" <<'EOF'
+#! /bin/sh
+case "$*" in
+   *MULLE_VIBECODING*)
+      printf '%s\n' "${FAKE_VIBECODING:-NO}"
+   ;;
+
+   *)
+      exec "${REAL_MULLE_ENV}" "$@"
+   ;;
+esac
+EOF
+   chmod +x "${fakebin}/mulle-env"
+
+   cd "${directory}" || exit 1
+
+   #
+   # vibecoding is on in the environment: the build directory commands and
+   # the dependency helpers are not advertised
+   #
+   output="`MULLE_VIBECODING='' \
+             FAKE_VIBECODING='YES' \
+             REAL_MULLE_ENV="${mulle_env}" \
+             PATH="${fakebin}:${PATH}" \
+             "${MULLE_SDE}" commands 2>&1`"
+
+   expect_not_contains "commands hides dependency-dir" \
+      "dependency-dir - " "${output}"
+   expect_not_contains "commands hides addiction-dir" \
+      "addiction-dir - " "${output}"
+   expect_not_contains "commands hides kitchen-dir" \
+      "kitchen-dir - " "${output}"
+   expect_not_contains "commands hides stash-dir" \
+      "stash-dir - " "${output}"
+   expect_not_contains "commands hides libexec-dir" \
+      "libexec-dir - " "${output}"
+   expect_not_contains "commands hides dependency-ls" \
+      "dependency-ls - " "${output}"
+   expect_not_contains "commands hides dependency-open" \
+      "dependency-open - " "${output}"
+   expect_not_contains "commands hides dependency-tree" \
+      "dependency-tree - " "${output}"
+   expect_not_contains "commands hides dependency-exec" \
+      "dependency-exec - " "${output}"
+   expect_not_contains "commands hides dependency-eval" \
+      "dependency-eval - " "${output}"
+
+   #
+   # ... but the proper tools stay, so an AI can still solve the problem
+   #
+   expect_contains "commands keeps dependency" \
+      "dependency - " "${output}"
+   expect_contains "commands keeps dependency doctor" \
+      "doctor - " "${output}"
+   expect_contains "commands keeps verify" \
+      "verify - " "${output}"
+   expect_contains "commands keeps log" \
+      "log - " "${output}"
+   expect_contains "commands keeps craftinfo" \
+      "craftinfo - " "${output}"
+
+   #
+   # -v help goes through the same filter outside of a project
+   #
+   output="`MULLE_VIBECODING='' \
+             FAKE_VIBECODING='YES' \
+             REAL_MULLE_ENV="${mulle_env}" \
+             PATH="${fakebin}:${PATH}" \
+             "${MULLE_SDE}" -v help 2>&1`"
+
+   expect_not_contains "help hides libexec-dir" \
+      "libexec-dir" "${output}"
+   expect_contains "help keeps init" \
+      "create a new project" "${output}"
+
+   #
+   # without vibecoding the commands are advertised as before
+   #
+   output="`MULLE_VIBECODING='' \
+             FAKE_VIBECODING='NO' \
+             REAL_MULLE_ENV="${mulle_env}" \
+             PATH="${fakebin}:${PATH}" \
+             "${MULLE_SDE}" commands 2>&1`"
+
+   expect_contains "commands shows dependency-dir" \
+      "dependency-dir - " "${output}"
+   expect_contains "commands shows kitchen-dir" \
+      "kitchen-dir - " "${output}"
+   expect_contains "commands shows dependency-ls" \
+      "dependency-ls - " "${output}"
+
+   output="`MULLE_VIBECODING='' \
+             FAKE_VIBECODING='NO' \
+             REAL_MULLE_ENV="${mulle_env}" \
+             PATH="${fakebin}:${PATH}" \
+             "${MULLE_SDE}" -v help 2>&1`"
+
+   expect_contains "help shows libexec-dir" \
+      "libexec-dir    : " "${output}"
+
+   #
+   # an explicit NO in the environment is an escape hatch
+   #
+   output="`MULLE_VIBECODING='NO' \
+             FAKE_VIBECODING='YES' \
+             REAL_MULLE_ENV="${mulle_env}" \
+             PATH="${fakebin}:${PATH}" \
+             "${MULLE_SDE}" commands 2>&1`"
+
+   expect_contains "MULLE_VIBECODING=NO shows dependency-dir" \
+      "dependency-dir - " "${output}"
+
+   log_info "----- ALL PASSED -----"
+   return 0
+}
+
+
+init()
+{
+   if [ -z "${MULLE_SDE}" ]
+   then
+      MULLE_SDE="$(cd "$(dirname "$0")/../.." && pwd -P)/mulle-sde"
+   fi
+}
+
+
+init "$@"
+main "$@"
