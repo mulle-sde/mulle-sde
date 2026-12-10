@@ -32,7 +32,7 @@ expect_match()
    local description="$3"
 
    case "${actual}" in
-      *${pattern}*)
+      *"${pattern}"*)
       ;;
 
       *)
@@ -52,7 +52,7 @@ expect_no_match()
    local description="$3"
 
    case "${actual}" in
-      *${pattern}*)
+      *"${pattern}"*)
          fail "${description}
 Unexpected pattern: ${pattern}
 Actual:

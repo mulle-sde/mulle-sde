@@ -30,7 +30,7 @@ expect_match()
    local description="$3"
 
    case "${actual}" in
-      *${pattern}*)
+      *"${pattern}"*)
       ;;
 
       *)
