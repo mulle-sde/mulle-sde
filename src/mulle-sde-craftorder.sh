@@ -217,6 +217,7 @@ sde::craftorder::create_file_if_needed()
    fi
 
    log_fluff "Craftorder file \"${craftorderfile#"${MULLE_USER_PWD}/"}\" is up-to-date"
+   return 0
 }
 
 

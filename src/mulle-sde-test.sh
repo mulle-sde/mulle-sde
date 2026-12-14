@@ -1244,9 +1244,20 @@ sde::test::craft()
       # Check if cross-compiling without proper toolchain support
       if [ ! -z "${OPTION_PLATFORM}" -a "${OPTION_PLATFORM}" != "${MULLE_UNAME}" ]
       then
-         # Check if we have toolchain support for this platform
+         # A toolchain is either the "system" location or any explicitly
+         # configured cross compiler root (as set by
+         # `mulle-sde platform set <platform> root <dir>`). Emscripten, for
+         # example, is not a mulle-clang-project, but is a perfectly good
+         # toolchain root.
          local toolchain_dir="/opt/mulle-clang-project-${OPTION_PLATFORM}"
-         if [ ! -d "${toolchain_dir}" ]
+         local platform_upper
+         local configured_root
+
+         r_uppercase "${OPTION_PLATFORM}"
+         platform_upper="${RVAL}"
+         configured_root="`mulle-env -E get --output-eval "MULLE_CRAFT_CROSS_COMPILER_ROOT__${platform_upper}" 2>/dev/null`"
+
+         if [ ! -d "${toolchain_dir}" -a ! -d "${configured_root}" ]
          then
             local test_platforms
             local craft_platforms

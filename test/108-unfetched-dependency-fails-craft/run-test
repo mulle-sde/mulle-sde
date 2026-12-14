@@ -1,0 +1,388 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+
+run_mulle_sde()
+{
+   (
+      MULLE_EXECUTABLE="${MULLE_SDE}"
+      MULLE_SDE_LIBEXEC_DIR="`${MULLE_SDE} libexec-dir`"
+
+      . "${MULLE_SDE}" ${MULLE_SDE_FLAGS} "$@"
+   )
+}
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *"${pattern}"*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+expect_no_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *"${pattern}"*)
+         fail "${description}
+Unexpected pattern: ${pattern}
+Actual:
+${actual}"
+      ;;
+   esac
+}
+
+
+#
+# A local project is symlinked into the stash (dev mode). Its own sourcetree
+# config declares "nowhere-dep", which cannot be fetched.
+#
+# Requirement: a stash that is missing a node which craft is going to build
+# must fail the whole craft before the node is handed to mulle-make. mulle-craft
+# owns that check (craft::build::build_craftorder_node), because it alone knows
+# which nodes the qualifier filtered out and which marks exempt a node.
+#
+# Related: a node with a malformed UUID (anything but 8-4-4-4-12 hex digits)
+# used to be silently dropped from the database walk, because the walk globs
+# for exactly 36 characters. Such a node was in the config and in the
+# craftorder, but `sync` never saw it and `fetch` returned 0. That is now a
+# hard error at nodeline parse time.
+#
+# This mirrors the mulle-cc config that exposed the problem.
+#
+main()
+{
+   MULLE_SDE_FLAGS="$@"
+
+   _options_mini_main "$@" && set -x
+
+   local directory
+   local search
+   local stash_dir
+   local config
+   local craftorderfile
+   local output
+   local fetch_rc
+   local craft_rc
+   local optionalcraftorder
+   local optionaldir
+   local optionalsearch
+   local optionalstash
+   local platform
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+   directory="${directory:-/tmp/build}"
+
+   run_mulle_sde -s init -d "${directory}" -m mulle-sde/c-developer executable \
+      || fail "init failed"
+
+   [ -d "${directory}/.mulle" ] || fail "init failed: no .mulle directory"
+
+   cd "${directory}" || exit 1
+
+   #
+   # The local project that will be symlinked into the stash. It requires a
+   # dependency that does not exist.
+   #
+   search="${directory}-search"
+
+   mkdir_if_missing "${search}/parent/.mulle/etc/sourcetree" || exit 1
+
+   printf '%s\n' \
+      'nowhere-dep;git;;99999999-8888-7777-6666-555555555555;file:///nonexistent/nowhere-dep;;;;' \
+      > "${search}/parent/.mulle/etc/sourcetree/config" || exit 1
+
+   printf '%s\n' '1.0.0' > "${search}/parent/VERSION" || exit 1
+   printf '%s\n' 'int parent(void) { return 0; }' > "${search}/parent/parent.c" || exit 1
+
+   #
+   # The parent must be buildable, otherwise the test would fail on the build
+   # of "parent" instead of on the node that is not in the stash.
+   #
+   printf '%s\n' \
+      'all:' \
+      '	@echo parent-built' \
+      'install:' \
+      '	@echo parent-installed' \
+      'clean:' \
+      '	@' \
+      > "${search}/parent/Makefile" || exit 1
+
+   #
+   # Put the local project into the fetch search path, so that fetch symlinks
+   # it into the stash instead of downloading it.
+   #
+   printf '%s\n' \
+      "export MULLE_FETCH_SEARCH_PATH=\"${search}:\${MULLE_FETCH_SEARCH_PATH}\"" \
+      >> "${directory}/.mulle/etc/env/environment-project.sh" || exit 1
+
+   mulle-sourcetree -s add --nodetype tar --address parent \
+                       "https://github.com/example/parent/archive/latest.tar.gz" \
+      || fail "dependency add parent failed"
+
+   #
+   # Use a uuid that is different from the one mulle-sourcetree generated.
+   # It must be a *valid* one (36 characters), see the malformed UUID check
+   # further down.
+   #
+   config="${directory}/.mulle/etc/sourcetree/config"
+
+   sed -e 's/^parent;tar;;[^;]*;/parent;tar;;11111111-2222-3333-4444-555555555555;/' \
+       "${config}" > "${config}.new" || fail "sed failed"
+   mv "${config}.new" "${config}" || fail "mv failed"
+
+   stash_dir="`run_mulle_sde -s exec printenv MULLE_SOURCETREE_STASH_DIR 2>/dev/null | tail -1`"
+   stash_dir="${stash_dir:-${directory}/stash}"
+
+   #
+   # Fetch first. It must not report success for an incomplete stash.
+   #
+   output="`run_mulle_sde -s fetch 2>&1`"
+   fetch_rc=$?
+
+   [ -L "${stash_dir}/parent" ] \
+      || fail "scenario is broken: \"${stash_dir}/parent\" is not a symlink:
+${output}"
+
+   [ ! -e "${stash_dir}/nowhere-dep" ] \
+      || fail "scenario is broken: \"${stash_dir}/nowhere-dep\" exists"
+
+   #
+   # Craft must not build on top of the incomplete stash.
+   #
+   output="`run_mulle_sde -s craft 2>&1`"
+   craft_rc=$?
+
+   [ $craft_rc -ne 0 ] \
+      || fail "craft succeeded although the stash was never completed:
+${output}"
+
+   expect_no_match 'Source directory "' "${output}" \
+      "craft started building before it noticed the incomplete stash"
+   expect_no_match 'mulle-make fatal error' "${output}" \
+      "craft started building before it noticed the incomplete stash"
+
+   [ $fetch_rc -ne 0 ] \
+      || fail "fetch reported success although \"nowhere-dep\" was never fetched"
+   expect_match 'nowhere-dep' "${output}" \
+      "craft failed without naming the dependency that could not be fetched:
+${output}"
+
+   #
+   # A malformed UUID must be a hard error. A 34 character UUID used to be
+   # silently dropped from the database walk, which is how a node could be
+   # in the config, in the craftorder, and still never get fetched.
+   #
+   sed -e 's/^parent;tar;;[^;]*;/parent;tar;;11111111-2222-3333-4444-5555555555;/' \
+       "${config}" > "${config}.new" || fail "sed failed"
+   mv "${config}.new" "${config}" || fail "mv failed"
+
+   output="`run_mulle_sde -s fetch 2>&1`" \
+      && fail "fetch succeeded although the config contains a malformed UUID:
+${output}"
+
+   expect_match 'Malformed UUID' "${output}" \
+      "fetch did not reject the malformed UUID:
+${output}"
+   expect_match '11111111-2222-3333-4444-5555555555' "${output}" \
+      "the error did not name the malformed UUID:
+${output}"
+
+   #
+   # Restore a valid UUID.
+   #
+   sed -e 's/^parent;tar;;[^;]*;/parent;tar;;11111111-2222-3333-4444-555555555555;/' \
+       "${config}" > "${config}.new" || fail "sed failed"
+   mv "${config}.new" "${config}" || fail "mv failed"
+
+   #
+   # Second scenario: the fetch is fine, but a craftorder somehow contains a
+   # node that is not in the stash. That must never reach the builder.
+   #
+   printf '%s\n' '' > "${search}/parent/.mulle/etc/sourcetree/config" || exit 1
+
+   output="`run_mulle_sde -s fetch 2>&1`" \
+      || fail "fetch failed after the unfetchable dependency was removed:
+${output}"
+
+   run_mulle_sde -s craftorder --create >/dev/null 2>&1 \
+      || fail "could not create craftorder"
+
+   craftorderfile="`run_mulle_sde -s craftorder --print-craftorder-file 2>/dev/null | tail -1`"
+   craftorderfile="${craftorderfile:-dependency/etc/craftorder}"
+
+   [ -f "${craftorderfile}" ] \
+      || fail "scenario is broken: craftorder \"${craftorderfile}\" does not exist"
+
+   chmod u+w "${craftorderfile}" 2>/dev/null
+   printf '%s\n' "${stash_dir}/ghost-dep;" >> "${craftorderfile}" || exit 1
+
+   output="`run_mulle_sde -s craft 2>&1`"
+   craft_rc=$?
+
+   [ $craft_rc -ne 0 ] \
+      || fail "craft succeeded although the craftorder named a node that is not in the stash:
+${output}"
+
+   expect_no_match 'Source directory "' "${output}" \
+      "craft started building before it noticed the incomplete stash"
+   expect_no_match 'mulle-make fatal error' "${output}" \
+      "craft started building before it noticed the incomplete stash"
+   expect_match 'ghost-dep' "${output}" \
+      "craft failed without naming the node that is not in the stash:
+${output}"
+   expect_match 'not in the stash' "${output}" \
+      "craft failed without explaining that the craftorder is incomplete:
+${output}"
+
+   #
+   # Third scenario: a missing node must not stop the craft if mulle-craft
+   # would not build it anyway. There are three such exemptions:
+   #
+   #   optional-dep : no-require, its repository cannot be fetched
+   #   platform-dep : no-platform-<current>, not fetchable on this platform
+   #   craft-dep    : no-craft-platform-<current>, fetched, then removed
+   #                  from the stash to simulate a stale stash
+   #
+   # Before the exemptions were honored, craft refused here, although the
+   # HEAD version happily skipped all three nodes.
+   #
+   platform="${MULLE_UNAME:-`uname -s`}"
+   r_lowercase "${platform}"
+   platform="${RVAL}"
+
+   optionaldir="${directory}-optional"
+   optionalsearch="${optionaldir}-search"
+
+   run_mulle_sde -s init -d "${optionaldir}" -m mulle-sde/c-developer executable \
+      || fail "init of the optional scenario failed"
+
+   cd "${optionaldir}" || exit 1
+
+   printf '%s\n' \
+      "export MULLE_FETCH_SEARCH_PATH=\"${optionalsearch}:\${MULLE_FETCH_SEARCH_PATH}\"" \
+      >> "${optionaldir}/.mulle/etc/env/environment-project.sh" || exit 1
+
+   mkdir_if_missing "${optionalsearch}/craft-dep/.mulle/etc/sourcetree" || exit 1
+   printf '%s\n' '1.0.0' > "${optionalsearch}/craft-dep/VERSION" || exit 1
+   : > "${optionalsearch}/craft-dep/.mulle/etc/sourcetree/config" || exit 1
+   printf '%s\n' 'int craft_dep(void) { return 0; }' \
+      > "${optionalsearch}/craft-dep/craft-dep.c" || exit 1
+
+   mulle-sourcetree -s add --nodetype git --address optional-dep \
+      "file:///nonexistent/optional-dep" \
+      || fail "dependency add optional-dep failed"
+
+   mulle-sourcetree -s add --nodetype git --address platform-dep \
+      "file:///nonexistent/platform-dep" \
+      || fail "dependency add platform-dep failed"
+
+   mulle-sourcetree -s add --nodetype tar --address craft-dep \
+      "https://github.com/example/craft-dep/archive/latest.tar.gz" \
+      || fail "dependency add craft-dep failed"
+
+   #
+   # `mulle-sourcetree mark` filters some of these marks, so patch the
+   # config directly.
+   #
+   config="${optionaldir}/.mulle/etc/sourcetree/config"
+   sed -e "s/^optional-dep;git;;/optional-dep;git;no-header,no-link,no-require;/" \
+       -e "s/^platform-dep;git;;/platform-dep;git;no-header,no-link,no-platform-${platform};/" \
+       -e "s/^craft-dep;tar;;/craft-dep;tar;no-header,no-link,no-craft-platform-${platform};/" \
+       "${config}" > "${config}.new" || fail "sed failed"
+   mv "${config}.new" "${config}" || fail "mv failed"
+
+   optionalstash="`run_mulle_sde -s exec printenv MULLE_SOURCETREE_STASH_DIR 2>/dev/null | tail -1`"
+   optionalstash="${optionalstash:-${optionaldir}/stash}"
+
+   output="`run_mulle_sde -s fetch 2>&1`" \
+      || fail "fetch failed although all unfetchable nodes are exempt:
+${output}"
+
+   run_mulle_sde -s craftorder --create >/dev/null 2>&1 \
+      || fail "could not create craftorder in the optional scenario"
+
+   optionalcraftorder="`run_mulle_sde -s craftorder --print-craftorder-file 2>/dev/null | tail -1`"
+   optionalcraftorder="${optionalcraftorder:-dependency/etc/craftorder}"
+
+   [ -f "${optionalcraftorder}" ] \
+      || fail "scenario is broken: optional craftorder does not exist"
+
+   #
+   # All three nodes must be in the craftorder, otherwise the scenario is
+   # vacuous.
+   #
+   output="`cat "${optionalcraftorder}"`"
+   expect_match 'optional-dep' "${output}" \
+      "scenario is broken: optional-dep is not in the craftorder"
+   expect_match 'platform-dep' "${output}" \
+      "scenario is broken: platform-dep is not in the craftorder"
+   expect_match 'craft-dep' "${output}" \
+      "scenario is broken: craft-dep is not in the craftorder"
+
+   [ ! -e "${optionalstash}/optional-dep" ] \
+      || fail "scenario is broken: \"${optionalstash}/optional-dep\" exists"
+   [ ! -e "${optionalstash}/platform-dep" ] \
+      || fail "scenario is broken: \"${optionalstash}/platform-dep\" exists"
+   [ -L "${optionalstash}/craft-dep" ] \
+      || fail "scenario is broken: \"${optionalstash}/craft-dep\" is not a symlink"
+
+   rm -f "${optionalstash}/craft-dep" || exit 1
+
+   output="`run_mulle_sde -s craft 2>&1`"
+   craft_rc=$?
+
+   [ $craft_rc -eq 0 ] \
+      || fail "craft failed although all missing nodes are optional or platform-excluded:
+${output}"
+
+   expect_no_match 'not in the stash' "${output}" \
+      "craft complained about optional or platform-excluded nodes:
+${output}"
+
+   log_info "----- ALL PASSED -----"
+
+   cd ..
+   chmod -R u+w "${directory}" "${search}" 2>/dev/null
+   chmod -R u+w "${optionaldir}" "${optionalsearch}" 2>/dev/null
+   rmdir_safer "${directory}"
+   rmdir_safer "${search}"
+   rmdir_safer "${optionaldir}"
+   rmdir_safer "${optionalsearch}"
+}
+
+
+init()
+{
+   MULLE_SDE="${MULLE_SDE:-${PWD}/../../mulle-sde}"
+}
+
+
+init "$@"
+main "$@"
