@@ -469,7 +469,7 @@ brain: mulle-sde-howto
 summary: Development guidance shipped with mulle-sde and crafted dependencies.
 manifest_url: https://example.org/mulle-sde/howto/BRAIN.md
 toc_url: https://example.org/mulle-sde/howto/TOC.md
-local_path: /home/src/srcS/mulle-sde/asset/howto
+local_path: ~/mulle-sde/asset/howto
 id_scheme: role/topic[/member]
 updated: 2026-11-09
 source_quality: high

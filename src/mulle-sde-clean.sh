@@ -722,7 +722,7 @@ sde::clean::var()
 #
 # this clean all caches .mulle/var/<hostname>/<username>/*/cache
 # example:
-# MULLE_SDE_VAR_DIR='/home/src/srcO/MulleUI/MulleAudio/test/.mulle/var/peschel/nat/sde'
+# MULLE_SDE_VAR_DIR='~/MulleUI/MulleAudio/test/.mulle/var/peschel/nat/sde'
 #
 sde::clean::varcaches()
 {

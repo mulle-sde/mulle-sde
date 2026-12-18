@@ -587,7 +587,7 @@ sde::project::r_derived_test_project_variables()
    # directory above it. That directory is usually the group directory of a
    # meta repository, which is not a git repository at all, so the derivation
    # below fell back to its absolute path and persisted it as
-   # TEST_PROJECT_URL="/home/src/..." - a path that only exists on the machine
+   # TEST_PROJECT_URL="~/..." - a path that only exists on the machine
    # that wrote it.
    #
    local canonical_root
@@ -696,7 +696,7 @@ sde::project::derive_test_project_variables()
    # directory above it. That directory is usually the group directory of a
    # meta repository, which is not a git repository at all, so the derivation
    # below fell back to its absolute path and persisted it as
-   # TEST_PROJECT_URL="/home/src/..." - a path that only exists on the machine
+   # TEST_PROJECT_URL="~/..." - a path that only exists on the machine
    # that wrote it.
    #
    local canonical_root

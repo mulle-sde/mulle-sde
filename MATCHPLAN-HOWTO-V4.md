@@ -78,7 +78,7 @@ The URL already names the directory: `/howto/` in both. `_site` is a local
 Jekyll artifact, not identity and not a search target. The docs URL is
 canonical because `_site/howto/BRAIN.md` is generated and not committed. If you
 want the local artifact, subscribe with an explicit
-`file:///home/src/srcW/<name>/_site/howto/BRAIN.md`.
+`file:///home/me/srcW/<name>/_site/howto/BRAIN.md`.
 
 Subscriptions are global: `~/.mulle/etc/howto/brains/SUBSCRIPTIONS.tsv`.
 `subscribe` is idempotent on `name` + `url`; `--force` replaces a brain. A

@@ -169,10 +169,10 @@ mulle-sde extension vendors --installed
 #### Development and Testing
 ```bash
 # Use custom extension path for development
-export MULLE_SDE_EXTENSION_PATH="/home/dev/my-extensions"
+export MULLE_SDE_EXTENSION_PATH="/home/me/my-extensions"
 
 # Add development extension path without override
-export MULLE_SDE_EXTENSION_BASE_PATH="/home/dev/my-extensions"
+export MULLE_SDE_EXTENSION_BASE_PATH="/home/me/my-extensions"
 
 # Check extension search path resolution
 mulle-sde extension searchpath
