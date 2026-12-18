@@ -1,0 +1,121 @@
+#! /bin/sh
+
+[ "${TRACE}" = 'YES' ] && set -x && : "$0" "$@"
+
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+MULLE_BASHFUNCTIONS_LIBEXEC_DIR="`mulle-bashfunctions libexec-dir`" || exit 1
+export MULLE_BASHFUNCTIONS_LIBEXEC_DIR
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-boot.sh" || exit 1
+. "${MULLE_BASHFUNCTIONS_LIBEXEC_DIR}/mulle-bashfunctions.sh" || exit 1
+###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###   ###
+
+TEST_DIR="`dirname "$0"`"
+PROJECT_DIR="$( cd "${TEST_DIR}/../.." ; pwd -P)"
+
+. "${PROJECT_DIR}/src/mulle-sde-test.sh" || exit 1
+
+
+expect_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *"${pattern}"*)
+      ;;
+
+      *)
+         fail "${description}
+Expected pattern: ${pattern}
+Actual:   ${actual}"
+      ;;
+   esac
+}
+
+
+expect_not_match()
+{
+   local pattern="$1"
+   local actual="$2"
+   local description="$3"
+
+   case "${actual}" in
+      *"${pattern}"*)
+         fail "${description}
+Unexpected pattern: ${pattern}
+Actual:   ${actual}"
+      ;;
+   esac
+}
+
+
+exekutor_mulle_sde()
+{
+   printf '<%s>' "$@" > "${CRAFT_LOG}"
+}
+
+
+main()
+{
+   _options_mini_main "$@" && set -x
+
+   MULLE_USAGE_NAME="mulle-sde"
+   MULLE_UNAME="${MULLE_UNAME:-$(PATH=/bin:/usr/bin uname -s 2> /dev/null | tr '[:upper:]' '[:lower:]')}"
+   MULLE_TEST_FLAGS=""
+   export MULLE_USAGE_NAME MULLE_UNAME MULLE_TEST_FLAGS
+
+   local directory
+   local call
+
+   r_make_tmp_directory || exit 1
+   directory="${RVAL}"
+
+   CRAFT_LOG="${directory}/craft.log"
+   export CRAFT_LOG
+
+   sde::test::craft /tmp/test-project --all || fail "test craft --all failed"
+   call="`cat "${CRAFT_LOG}"`"
+   expect_match "<craft>" "${call}" "test craft --all should invoke sde craft"
+   expect_match "<craftorder>" "${call}" "test craft --all should build the craftorder"
+   expect_match "<--clean-all>" "${call}" "test craft --all should clean all before crafting"
+   expect_not_match "<--no-clean>" "${call}" "test craft --all should not suppress cleaning"
+
+   remove_file_if_present "${CRAFT_LOG}"
+
+   sde::test::craft /tmp/test-project -a || fail "test craft -a failed"
+   call="`cat "${CRAFT_LOG}"`"
+   expect_match "<--clean-all>" "${call}" "test craft -a should clean all before crafting"
+   expect_not_match "<--no-clean>" "${call}" "test craft -a should not suppress cleaning"
+
+   remove_file_if_present "${CRAFT_LOG}"
+
+   sde::test::craft /tmp/test-project || fail "test craft failed"
+   call="`cat "${CRAFT_LOG}"`"
+   expect_match "<--no-clean>" "${call}" "test craft without --all should suppress the extra clean"
+   expect_not_match "<--clean-all>" "${call}" "test craft without --all should not clean all"
+
+   remove_file_if_present "${CRAFT_LOG}"
+
+   sde::test::craft /tmp/test-project --configuration Release --serial --all \
+      || fail "test craft --configuration Release --serial --all failed"
+   call="`cat "${CRAFT_LOG}"`"
+   expect_match "<--clean-all>" "${call}" "combined options should preserve --all"
+   expect_match "<--serial>" "${call}" "combined options should preserve --serial"
+   expect_match "<Release>" "${call}" "combined options should preserve --configuration"
+
+   log_info "----- ALL PASSED -----"
+
+   chmod -R u+w "${directory}" 2>/dev/null
+   rmdir_safer "${directory}"
+}
+
+
+init()
+{
+   :
+}
+
+
+init "$@"
+main "$@"

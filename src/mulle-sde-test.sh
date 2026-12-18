@@ -75,7 +75,7 @@ Options:
 Command:
    clean      : clean tests and or dependencies
    config     : run mulle-sde config command in test directories
-   craft      : craft library
+   craft      : craft library (\`--all\` also rebuilds dependencies)
    craftorder : show order of dependencies being crafted
    coverage   : do a coverage run
    crun       : craft and run tests
@@ -1212,6 +1212,7 @@ sde::test::craft()
    [ -z "${directory}" ] && _internal_fail "directory is empty"
 
    (
+      local OPTION_ALL='NO'
       local OPTION_CLEAN='NO'
       local OPTION_PARALLEL='DEFAULT'
       local OPTION_CC=''
@@ -1294,8 +1295,13 @@ Either install the cross-compilation toolchain or remove '${OPTION_PLATFORM}' fr
          ;;
       esac
 
-      # we handle clean separately
-      r_add_line "${sde_args}" "--no-clean"
+      # we handle clean separately; --all rebuilds dependencies as well
+      if [ "${OPTION_ALL}" = 'YES' ]
+      then
+         r_add_line "${sde_args}" "--clean-all"
+      else
+         r_add_line "${sde_args}" "--no-clean"
+      fi
       sde_args="${RVAL}"
 
       local craft_args
