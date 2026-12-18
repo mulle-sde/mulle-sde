@@ -582,6 +582,23 @@ sde::project::r_derived_test_project_variables()
 
    source_dir="`cd "${source_dir}" 2>/dev/null && pwd -P`" || return 0
 
+   #
+   # At the project root the project under test is the project itself, not the
+   # directory above it. That directory is usually the group directory of a
+   # meta repository, which is not a git repository at all, so the derivation
+   # below fell back to its absolute path and persisted it as
+   # TEST_PROJECT_URL="/home/src/..." - a path that only exists on the machine
+   # that wrote it.
+   #
+   local canonical_root
+
+   canonical_root="`cd "${virtual_root}" 2>/dev/null && pwd -P`"
+   if [ ! -z "${canonical_root}" -a \
+        "`rexekutor git -C "${canonical_root}" rev-parse --show-toplevel 2> /dev/null`" = "${canonical_root}" ]
+   then
+      source_dir="${canonical_root}"
+   fi
+
    local git_root
    local remote
 
@@ -673,6 +690,23 @@ sde::project::derive_test_project_variables()
    [ -z "${source_dir}" -o "${source_dir}" = "${virtual_root}" ] && return 0
 
    source_dir="`cd "${source_dir}" 2>/dev/null && pwd -P`" || return 0
+
+   #
+   # At the project root the project under test is the project itself, not the
+   # directory above it. That directory is usually the group directory of a
+   # meta repository, which is not a git repository at all, so the derivation
+   # below fell back to its absolute path and persisted it as
+   # TEST_PROJECT_URL="/home/src/..." - a path that only exists on the machine
+   # that wrote it.
+   #
+   local canonical_root
+
+   canonical_root="`cd "${virtual_root}" 2>/dev/null && pwd -P`"
+   if [ ! -z "${canonical_root}" -a \
+        "`rexekutor git -C "${canonical_root}" rev-parse --show-toplevel 2> /dev/null`" = "${canonical_root}" ]
+   then
+      source_dir="${canonical_root}"
+   fi
 
    #
    # The test project name. Older test projects did not persist it, or the
