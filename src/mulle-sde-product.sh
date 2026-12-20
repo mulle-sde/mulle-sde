@@ -371,7 +371,7 @@ sde::product::r_user_choses_executable()
 
       formatted="`sed -e 's/^/   /' <<< "${names}" `"
 
-      log_error "Multiple executables are available, but none was specified.
+      _log_error "Multiple executables are available, but none was specified.
 ${C_INFO}Vibecoding can not prompt for a choice. Pick one and run it by name:
 ${C_RESET_BOLD}${formatted}
 ${C_INFO}For example:

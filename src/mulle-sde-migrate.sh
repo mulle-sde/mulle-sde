@@ -649,7 +649,7 @@ sde::migrate::rename_dependency()
             continue
          fi
 
-         log_info "Renaming ${C_RESET_BOLD}${address}${C_INFO} to \
+         _log_info "Renaming ${C_RESET_BOLD}${address}${C_INFO} to \
 ${C_RESET_BOLD}${newaddress}${C_INFO} in \"${config}\""
          inplace_sed -e "${program}" "${config}" || return 1
       done
@@ -683,7 +683,7 @@ ${C_RESET_BOLD}${newaddress}${C_INFO} in \"${config}\""
             continue
          fi
 
-         log_info "Renaming ${C_RESET_BOLD}${address}${C_INFO} references \
+         _log_info "Renaming ${C_RESET_BOLD}${address}${C_INFO} references \
 in \"${config}\""
          inplace_sed -e "${envprogram}" "${config}" || return 1
       done

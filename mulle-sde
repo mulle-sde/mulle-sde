@@ -572,7 +572,7 @@ sde::warn_about_inherited_build_environment()
       ;;
    esac
 
-   log_warning "Ignoring build variables from the calling shell: ${joined}
+   _log_warning "Ignoring build variables from the calling shell: ${joined}
 ${C_INFO}mulle-sde rebuilds its environment, so \`${example_assignment} mulle-sde ${cmd}\` never reaches the compiler.
 ${C_RESET_BOLD}Use definitions instead:
 ${C_INFO}   mulle-sde ${suggestions} ${cmd}
